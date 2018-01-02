@@ -1,0 +1,1915 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+# @Date    : 2017-12-09 13:25:51
+# @Author  : Tural Aksel (turalaksel@gmail.com)
+# @Link    : http://example.org
+# @Version : $Id$
+
+import numpy as np
+import cadnano
+import vectortools
+import functools
+import argparse
+import os
+import itertools
+
+from cadnano.document import Document
+from hoomd import *
+from hoomd import md
+
+import gsd.hoomd
+import math
+
+class Origami:
+    '''
+    Parent DNA origami model class
+    '''
+
+    def __init__(self):
+        #Rigid body variables
+        self.rigid_bodies                  = []
+        self.soft_bodies                   = []
+        self.num_rigid_bodies              = 0
+
+        #Cadnano parameters
+        self.part                          = None
+        self.oligos                        = None
+        self.strands                       = None
+        
+        #Geometrical parameters
+        self.rise_per_bp                   =  0.34
+        self.angle_per_bp                  = -34.3/180.0*np.pi
+
+        self.null_nucleotides_list         = []
+
+        self.nucleotide_list               = []
+        self.nucleotide_map                = {}
+
+        self.nucleotide_group_list         = []
+        self.nucleotide_group_map          = {}
+
+        #Distance constraints
+        self.crossover_distance            = 1.5
+
+        #Coordinates list
+        self.coordinates                   = []
+
+        #Origami dimensions
+        self.Lx                            = 0
+        self.Ly                            = 0
+        self.Lz                            = 0
+
+        self.max_idx                       = 0
+        self.max_vh                        = 0
+
+        #vh connectivity map
+        self.vh_neighbor_map               = {}
+    
+    def center_origami(self):
+        '''
+        Center the structure
+        '''
+        #1. Get all the coordinates
+        self.coordinates = []
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the next nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the coordinates
+                self.coordinates.append(current_nucleotide.coordinates["phosphate"])
+                self.coordinates.append(current_nucleotide.coordinates["base"])
+
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+        #Make it a numpy array
+        self.coordinates = np.array(self.coordinates)
+
+        #Determine center of mass
+        self.center_mass = np.mean(self.coordinates,axis=0)
+
+        #2. Update the coordinates 
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the next nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Update the coordinates
+                current_nucleotide.coordinates["phosphate"] -= self.center_mass 
+                current_nucleotide.coordinates["base"]      -= self.center_mass
+
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+    def determine_box_dimensions(self):
+        '''
+        Determine origami box dimensions
+        '''
+        self.Lx = np.max(self.coordinates[:,0]) - np.min(self.coordinates[:,0])
+        self.Ly = np.max(self.coordinates[:,1]) - np.min(self.coordinates[:,1])
+        self.Lz = np.max(self.coordinates[:,2]) - np.min(self.coordinates[:,2])
+
+    def depth_first_search(self, start_nucleotide_group):
+        '''
+        Depth-first-search graph traverse algorithm to find connected components
+        '''
+        #Initialize the set and stack
+        visited, stack = set(), [start_nucleotide_group]
+        while stack:
+            #Pop the nucleotide group
+            new_nucleotide_group = stack.pop()
+            if new_nucleotide_group not in visited:
+                #Add the nucleotide group to visited list
+                visited.add(new_nucleotide_group)
+
+                #Make the nucleotide group visited 
+                new_nucleotide_group.visited = True
+                
+                #Prepare the rigid connections
+                rigid_connections = new_nucleotide_group.get_rigid_connected_groups()
+
+                #Extend the group with rigid connections
+                stack.extend(set(rigid_connections) - visited)
+        
+        return list(visited)
+
+    def read_oligo(self, oligo):
+        '''
+        Read oligo from 5' to 3'
+        '''
+        #Oligo strand generator
+        generator = oligo.strand5p().generator3pStrand()
+        
+        #Create a null nucleotide
+        prev_nucleotide = Nucleotide()
+
+        #Add the null nucleotide to null nucleotides list
+        self.null_nucleotides_list.append(prev_nucleotide)
+
+        for strand in generator:
+            vh     = strand.idNum()
+            idx5p  = strand.idx5Prime()
+            idx3p  = strand.idx3Prime()
+
+            #-1 if backwards, 1 if fwd
+            direction = -1 + 2*strand.isForward()
+            
+            #Update maximum indexes for vh and idx
+            if vh    > self.max_vh:   self.max_vh = vh
+            if idx5p > self.max_idx: self.max_idx = idx5p
+            if idx3p > self.max_idx: self.max_idx = idx3p
+
+            for idx in range(idx5p, idx3p + direction, direction):
+                #Create new nucleotide
+                new_nucleotide           = Nucleotide()
+                new_nucleotide.vh        = vh 
+                new_nucleotide.idx       = idx
+                new_nucleotide.direction = direction
+                new_nucleotide.strand    = strand
+                new_nucleotide.oligo     = oligo
+                new_nucleotide.insert    = 0
+                new_nucleotide.key       = (vh,idx,direction)
+
+                #Read and assign coordinates
+                coordinates = self.get_coordinates(vh,idx)
+                new_nucleotide.coordinates['phosphate'] = coordinates[direction].copy()
+                new_nucleotide.coordinates['base']      = coordinates[0].copy()
+
+                #Determine skips and inserts
+                if strand.hasInsertionAt(idx):
+                    new_nucleotide.insert = strand.insertionLengthBetweenIdxs(idx,idx)
+
+                #Make the connections
+                prev_nucleotide.next_nucleotide = new_nucleotide
+                new_nucleotide.prev_nucleotide  = prev_nucleotide
+
+                #Record the nucleotide in nucleotide map
+                self.nucleotide_map[(vh,idx,direction)] = new_nucleotide
+                
+                #Update the nucleotides
+                prev_nucleotide = new_nucleotide
+
+    def cluster_nucleotide_groups(self):
+        '''
+        Cluster nucleotide groups in to rigid and soft bodies using depth-first-search
+        '''
+
+        #Valid nucleotide group list
+        valid_nucleotide_group_list = [nucleotide_group for nucleotide_group in self.nucleotide_group_list if nucleotide_group.valid]
+
+        #initialize 
+        self.num_rigid_bodies = 0
+        self.num_soft_bodies  = 0
+
+        #Go through each nucleotide group
+        for nucleotide_group in valid_nucleotide_group_list: 
+            
+            #If nucleotide is visited, skip
+            if nucleotide_group.visited:
+                continue
+
+            #Return the connected sub-group
+            visited_group_list = self.depth_first_search(nucleotide_group)
+
+            #Create the body and assign the rigid body number
+            new_rigid_body = RigidBody()
+            new_rigid_body.nucleotide_groups = visited_group_list
+            new_rigid_body.rigid_body_num    = self.num_rigid_bodies
+            new_rigid_body.assign_rigid_body_to_nucleotide_groups()
+            new_rigid_body.type = 'ssDNA'
+
+            #Assign origami to rigid body
+            new_rigid_body.origami = self
+
+            #Initialize rigid body
+            new_rigid_body.initialize()
+
+            #Determine rigid body type
+            if len(visited_group_list) > 1: 
+                
+                #Assign body type
+                new_rigid_body.type = 'dsDNA'
+                
+                #Add rigid body to the list
+                self.rigid_bodies.append(new_rigid_body)
+                
+                #Update rigid body number
+                self.num_rigid_bodies += 1
+            else:
+                self.soft_bodies.append(new_rigid_body)
+
+                #Update sift body number
+                self.num_soft_bodies += 1
+
+    def read_oligos(self):
+        '''
+        Read all the oligos
+        '''
+        
+        #Initialize maximum indexes for vh and idx
+        self.max_vh  = 0
+        self.max_idx = 0
+
+        for oligo in self.oligos:
+            self.read_oligo(oligo)
+
+    def create_nucleotide_groups(self):
+        '''
+        Create nucleotide groups
+        '''
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the next nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the map key
+                current_key        = current_nucleotide.key
+
+                #Current vh
+                current_vh         = current_nucleotide.vh
+
+                #Current idx
+                current_idx        = current_nucleotide.idx 
+
+                #Current direction
+                current_direction  = current_nucleotide.direction
+
+                #Nucleotide group key
+                group_key          = (current_key[0], current_key[1])
+
+                #Update the current nucleotide
+                previous_nucleotide= current_nucleotide
+
+                #Check if the dsDNA group already exists
+                if group_key in self.nucleotide_group_map:
+                    new_nucleotide_group      = self.nucleotide_group_map[group_key]
+                    new_nucleotide_group.type = 'dsDNA' 
+                else:
+                    new_nucleotide_group      = NucleotideGroup()
+                    new_nucleotide_group.key  = group_key
+                    new_nucleotide_group.type = 'ssDNA'
+                    new_nucleotide_group.vh   = current_vh
+                    new_nucleotide_group.idx  = current_idx
+
+                    #Add nucleotide group to group list
+                    self.nucleotide_group_list.append(new_nucleotide_group)
+
+                    #Assign the dsDNA group to nucleotide group map
+                    self.nucleotide_group_map[group_key] = new_nucleotide_group
+
+                    #Assign center base
+                    new_nucleotide_group.base_coordinate = current_nucleotide.coordinates['base']
+
+                #Assign the nucleotides and nucleotide groups
+                new_nucleotide_group.nucleotides[current_direction] = current_nucleotide
+                current_nucleotide.nucleotide_group = new_nucleotide_group
+
+    def incorporate_skips(self):
+        '''
+        Incorporate skips in the connection graph
+        '''
+        #Count number of consecutive skips
+        skip_counter        = 0 
+        
+        #Keep the non skip nucleotide
+        non_skip_nucleotide = None
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Check current if current nucleotide has skip
+                if not current_nucleotide.insert == -1:
+                    #Store the non skip nucleotide
+                    non_skip_nucleotide = current_nucleotide
+
+                    #Update previous nucleotide
+                    previous_nucleotide = current_nucleotide
+                    
+                    #Reset skip counter
+                    skip_counter = 0
+
+                    continue
+
+                #Update skip counter
+                skip_counter += 1
+                
+                #Connect previous nucleotide to next nucleotide
+                non_skip_nucleotide.next_nucleotide          = current_nucleotide.next_nucleotide
+                non_skip_nucleotide.skips_to_next_nucleotide = skip_counter
+
+                #Make current nucleotide and nucleotide group invalid
+                current_nucleotide.valid = False
+                current_nucleotide.nucleotide_group.valid = False
+
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+    def incorporate_inserts(self):
+        '''
+        Incorporate inserts
+        '''
+
+        #Insert shift vector
+        self.insert_shift_vector = np.zeros(self.max_idx) 
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get current direction
+                current_direction = current_nucleotide.direction
+
+                #Get current nucleotide group
+                current_nucleotide_group  = current_nucleotide.nucleotide_group
+
+                #Check current if current nucleotide has insert
+                if not current_nucleotide.insert > 0:
+                    #Update previous nucleotide
+                    previous_nucleotide = current_nucleotide
+                    continue
+
+                #Get next nucleotide
+                next_nucleotide = current_nucleotide.next_nucleotide
+
+                #Get vh and idx for the current nucleotide
+                current_vh  = current_nucleotide.vh
+                current_idx = current_nucleotide.idx
+
+                #Add insert value to shift vector
+                self.insert_shift_vector[current_idx] = current_nucleotide.insert
+
+                #Create new nucleotides
+                for i in range(current_nucleotide.insert):
+                    
+                    #Insert id
+                    insert_id = i+1
+
+                    #Nucleotide key
+                    nucleotide_key = (current_vh,current_idx,current_direction,insert_id)
+
+                    #Nucleotide group key
+                    nucleotide_group_key = (current_vh,current_idx,insert_id)
+
+                    #Create forward and reverse nucleotides
+                    new_forward_nucleotide = Nucleotide()
+                    new_forward_nucleotide.vh  = current_vh
+                    new_forward_nucleotide.idx = current_idx
+                    new_forward_nucleotide.direction = current_direction
+                    new_forward_nucleotide.insert    = 0
+                    new_forward_nucleotide.key       = nucleotide_key
+                    new_forward_nucleotide.coordinates['phosphate'] = current_nucleotide.coordinates['phosphate'].copy()
+                    new_forward_nucleotide.coordinates['base']      = current_nucleotide.coordinates['base'].copy()
+
+                    #Update the z-axis for the inserted nucleotide
+                    new_forward_nucleotide.coordinates['phosphate'][2] += self.rise_per_bp
+                    new_forward_nucleotide.coordinates['base'][2]      += self.rise_per_bp
+
+                    #Create nucleotide group and make assignments
+                    if nucleotide_group_key in self.nucleotide_group_map:
+                        new_nucleotide_group      = self.nucleotide_group_map[nucleotide_group_key]
+                        new_nucleotide_group.type = 'dsDNA'
+                    else:
+                        new_nucleotide_group      = NucleotideGroup()
+                        new_nucleotide_group.type = 'ssDNA' 
+                        new_nucleotide_group.key  = nucleotide_group_key
+                        new_nucleotide_group.vh   = current_vh
+                        new_nucleotide_group.idx  = current_idx
+
+                        #Assign center base coordinate
+                        new_nucleotide_group.base_coordinate = new_forward_nucleotide.coordinates['base']
+
+                        #Add nucleotide group to map
+                        self.nucleotide_group_map[new_nucleotide_group.key] = new_nucleotide_group
+                        self.nucleotide_group_list.append(new_nucleotide_group)
+
+                        #Add nucleotide group to inserted group list
+                        current_nucleotide_group.inserted_groups.append(new_nucleotide_group)
+
+                    #Make nucleotide group and nucleotide assignments
+                    new_forward_nucleotide.nucleotide_group  = new_nucleotide_group
+                    new_nucleotide_group.nucleotides[current_direction] = new_forward_nucleotide
+                    
+                    #Make the connections for forward nucleotide
+                    if current_direction == 1:
+                        current_nucleotide.next_nucleotide     = new_forward_nucleotide
+                        new_forward_nucleotide.prev_nucleotide = current_nucleotide
+                    else:
+                        current_nucleotide.prev_nucleotide     = new_forward_nucleotide
+                        new_forward_nucleotide.next_nucleotide = current_nucleotide
+
+                    #Update current nucleotide
+                    current_nucleotide = new_forward_nucleotide
+
+                    #Add the new nucleotides and the new group to the list
+                    self.nucleotide_list.append(new_forward_nucleotide)
+
+                    #Add the new nucleotides and the new group to the maps
+                    self.nucleotide_map[new_forward_nucleotide.key]     = new_forward_nucleotide
+
+                #Pull out the original current nucleotide to update the original previous nucleotide
+                new_current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Make the final connections
+                if current_direction == 1:
+                    current_nucleotide.next_nucleotide  = next_nucleotide
+                    next_nucleotide.prev_nucleotide     = current_nucleotide
+                else:
+                    current_nucleotide.prev_nucleotide  = previous_nucleotide
+                    previous_nucleotide.next_nucleotide = current_nucleotide
+
+                #Update previous nucleotide
+                previous_nucleotide = new_current_nucleotide
+    
+    def shift_nucleotides(self):
+        ''' 
+        Shift nucleotides using insert vector
+        ''' 
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the current nucleotide
+                current_nucleotide           = previous_nucleotide.next_nucleotide
+
+                #Determine shift in z-direction
+                current_nucleotide.shift_z = np.sum(self.insert_shift_vector[:current_nucleotide.idx])*self.rise_per_bp
+
+                #Shift the coordinates
+                current_nucleotide.coordinates['phosphate'][2] += current_nucleotide.shift_z
+                current_nucleotide.coordinates['base'][2]      += current_nucleotide.shift_z
+
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+
+    def create_vh_neighbor_map(self):
+        '''
+        Create vh neighbor map
+        '''
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                #Get the current nucleotide
+                current_nucleotide  = previous_nucleotide.next_nucleotide
+
+                #Get the vh
+                current_vh          = current_nucleotide.vh
+
+                #Current idx
+                current_idx         = current_nucleotide.idx 
+
+                #Current xy
+                current_xy          = current_nucleotide.coordinates['base'][:2]
+
+                #Next nucleotide
+                next_nucleotide     = current_nucleotide.next_nucleotide
+
+                #Assign previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+                #Abort if next nucleotide doesn't exist
+                if next_nucleotide == None:
+                    continue
+
+                #Get the vh
+                next_vh             = next_nucleotide.vh
+
+                #Get the idx
+                next_idx            = next_nucleotide.idx
+
+                #Next xy
+                next_xy             = next_nucleotide.coordinates['base'][:2]
+
+                #If the vh is same
+                if current_vh == next_vh:
+                    continue
+
+                #Initialize the sets if necessary
+                if not current_vh in self.vh_neighbor_map.keys(): 
+                    self.vh_neighbor_map[current_vh] = set()
+                if not next_vh    in self.vh_neighbor_map.keys(): 
+                    self.vh_neighbor_map[next_vh]    = set()
+
+                #Add to connectivity map
+                if current_idx == next_idx and vectortools.eular_distance(current_xy,next_xy) < 2.5:
+                    self.vh_neighbor_map[current_vh].add(next_vh)
+                    self.vh_neighbor_map[next_vh].add(current_vh)
+
+    def create_connections(self):
+        '''
+        Create nucleotide group connections
+        '''
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                #Get the current nucleotide
+                current_nucleotide           = previous_nucleotide.next_nucleotide
+
+                #Get the direction
+                current_nucleotide_direction = current_nucleotide.direction
+                
+                #Current nucleotide group
+                current_nucleotide_group     = current_nucleotide.nucleotide_group
+
+                #Next nucleotide
+                next_nucleotide              = current_nucleotide.next_nucleotide
+
+                #Update previous nucleotide
+                previous_nucleotide          = current_nucleotide
+
+                #Abort if next nucleotide doesn't exist
+                if next_nucleotide == None:
+                    continue
+
+                #Next nucleotide direction
+                next_nucleotide_direction    = next_nucleotide.direction
+
+                #Next nucleotide group
+                next_nucleotide_group        = next_nucleotide.nucleotide_group
+
+                #Next nucleotide group
+                next_nucleotide_group        = next_nucleotide.nucleotide_group
+
+                #Make forward connection
+                forward_connection = Connection()
+                forward_connection.current_nucleotide       = current_nucleotide
+                forward_connection.current_nucleotide_group = current_nucleotide_group
+
+                forward_connection.next_nucleotide_group    = next_nucleotide_group
+                forward_connection.next_nucleotide          = next_nucleotide
+
+                forward_connection.nucleotide_direction     = current_nucleotide.direction
+                forward_connection.strand_direction         = '5pto3p'
+
+                #Keep number of skips on the path to next nucleotide
+                forward_connection.skip_difference          = current_nucleotide.skips_to_next_nucleotide
+
+                #Determine connection properties
+                forward_connection.determine_connection_code()
+                forward_connection.determine_connection_type()
+
+                #Assign the connection to current nucleotide
+                current_nucleotide.forward_connection      = forward_connection
+
+                #Make reverse connection
+                reverse_connection = Connection()
+                reverse_connection.current_nucleotide       = next_nucleotide
+                reverse_connection.current_nucleotide_group = next_nucleotide_group
+
+                reverse_connection.next_nucleotide_group    = current_nucleotide_group
+                reverse_connection.next_nucleotide          = current_nucleotide
+
+                reverse_connection.nucleotide_direction     = next_nucleotide.direction
+                reverse_connection.strand_direction         = '3pto5p'
+
+                #Keep number of skips on the path to previous nucleotide
+                reverse_connection.skip_difference          = current_nucleotide.skips_to_next_nucleotide
+
+                #Determine connection properties
+                reverse_connection.determine_connection_code()
+                reverse_connection.determine_connection_type()
+
+                #Assign the connection to current nucleotide
+                next_nucleotide.reverse_connection       = reverse_connection
+
+                #Add the forward connection to current nucleotide group
+                current_nucleotide_group.connections.append(forward_connection)
+                current_nucleotide_group.forward_connections.append(forward_connection)
+
+                #Add the reverse connection to next nucleotide group
+                next_nucleotide_group.connections.append(reverse_connection)
+
+
+    def get_oligos(self):
+        '''
+        Get oligos
+        '''
+        self.oligos = self.part.oligos()
+        self.oligos = sorted(self.oligos, key=lambda x: x.length(), reverse=True)
+
+        return self.oligos
+
+    def get_coordinates(self, vh, index):
+        '''
+        Given a vh and a index, returns (x,y,z)
+        for the sidechain pts and backbones fwd and rev
+        '''
+        axis_pts = self.part.getCoordinates(vh)[0][index]
+        fwd_pts  = self.part.getCoordinates(vh)[1][index]
+        rev_pts  = self.part.getCoordinates(vh)[2][index]
+
+        return {-1:rev_pts, 0:axis_pts, 1:fwd_pts}
+
+    #Rigid body simulation preparation utilities
+
+    def prepare_RB_rigid_body_centers(self):
+        '''
+        Prepare RB rigid body centers
+        '''
+
+        #Rigid body simulation
+        self.RB_simulation    = RigidBodySimulation()
+
+        #Make rigid body simulation map
+        self.RB_simulation.map2origami = {}
+
+        #Initialize particle id
+        particle_id = 0
+
+        #Initialize particle and rigid body types
+        self.RB_simulation.particle_types          = []
+        self.RB_simulation.rigid_body_types        = []
+        
+        #Initialize particle positions, moment inertia and type ids
+        self.RB_simulation.particle_positions      = []
+        self.RB_simulation.particle_moment_inertia = []
+        self.RB_simulation.particle_type_ids       = []
+
+        #1. Create central rigid body particles
+        for rigid_body in self.rigid_bodies:
+            
+            #Initialize rigid body
+            rigid_body.initialize()
+
+            #Assign particle type and ids
+            rigid_body_particle_type       = "rigidbody.%d"%(particle_id)
+            rigid_body.sim_rigid_body_id   = particle_id
+            rigid_body.sim_rigid_body_type = rigid_body_particle_type
+
+            #1. Add rigid body to particles list
+            self.RB_simulation.rigid_body_types.append(rigid_body.sim_rigid_body_type)
+
+            #2. Add rigid center mass
+            self.RB_simulation.particle_positions.append(rigid_body.center_mass)
+
+            #3. Add rigid moment inertia
+            self.RB_simulation.particle_moment_inertia.append(rigid_body.moment_inertia)
+
+            #4. Add particle type id
+            self.RB_simulation.particle_type_ids.append(particle_id) 
+
+            #5. Add rigid body to rigid body list
+            self.RB_simulation.rigid_bodies.append(rigid_body)
+
+            #6. Add rigid body to map
+            self.RB_simulation.map2origami[particle_id] = rigid_body
+
+            #Update particle id
+            particle_id += 1
+
+        #Add base and phosphate to particle types
+        self.RB_simulation.particle_types   = self.RB_simulation.rigid_body_types + ['phosphate','base']
+
+        #Update number of rigid bodies for simulation
+        self.RB_simulation.num_rigid_bodies = self.num_rigid_bodies
+
+        #2. Add soft body atoms to particles list
+        for soft_body in self.soft_bodies:
+
+            #Iterate over each nucleotide group in rigid body
+            for nucleotide_group in soft_body.nucleotide_groups:
+                    
+                    #Check if the nucleotide exists
+                    nucleotide = nucleotide_group.nucleotides[-1] or nucleotide_group.nucleotides[+1]
+                   
+                    #Update particle ids for nucleotide group
+                    nucleotide.RB_sim_particle_ids["phosphate"] = particle_id
+
+                    #Add particle position to list
+                    self.RB_simulation.particle_positions.append(nucleotide.coordinates["phosphate"])
+
+                    #Add particle moment inertia to list
+                    self.RB_simulation.particle_moment_inertia.append(np.array([1.0,1.0,1.0]))
+
+                    #Add particle type id to list
+                    self.RB_simulation.particle_type_ids.append(self.num_rigid_bodies)
+
+                    #Update the map
+                    self.RB_simulation.map2origami[particle_id] = [nucleotide]
+
+                    #Update particle id
+                    particle_id += 1
+
+                    #Update particle ids for nucleotide group
+                    nucleotide.RB_sim_particle_ids["base"] = particle_id
+
+                    #Add particle position to list
+                    self.RB_simulation.particle_positions.append(nucleotide.coordinates["base"])
+
+                    #Add particle moment inertia to list
+                    self.RB_simulation.particle_moment_inertia.append(np.array([1.0,1.0,1.0]))
+
+                    #Add particle type id to list
+                    self.RB_simulation.particle_type_ids.append(self.num_rigid_bodies+1)
+
+                    #Update the map
+                    self.RB_simulation.map2origami[particle_id] = [nucleotide]
+
+                    #Update particle id
+                    particle_id += 1
+
+        #Update number of particles
+        self.RB_simulation.num_particles = particle_id
+
+    def prepare_RB_rigid_body_particles(self):
+        '''
+        Prepare rigid body particles
+        '''
+
+        #Initialize particle id
+        particle_id = self.RB_simulation.num_particles
+        
+        for rigid_body in self.rigid_bodies:
+            
+            #Initialize rigid body particle types and positions
+            rigid_body.sim_particle_types     = []
+            rigid_body.sim_particle_positions = []
+            
+            #Iterate over each nucleotide group in rigid body
+            for nucleotide_group in rigid_body.nucleotide_groups:
+                
+                #Base nucleotide list
+                base_nucleotide_list = []
+                
+                #Iterate over both nucleotides
+                for direction in [-1,+1]:
+                    
+                    #Check if the nucleotide exists
+                    if nucleotide_group.nucleotides[direction]:
+                        
+                        #Nucleotide
+                        nucleotide = nucleotide_group.nucleotides[direction]
+                        
+                        #Update particle ids for nucleotide group
+                        nucleotide.RB_sim_particle_ids["phosphate"] = particle_id
+
+                        #Add particle type and position to list
+                        rigid_body.sim_particle_types.append("phosphate")
+                        rigid_body.sim_particle_positions.append(nucleotide.coordinates["phosphate"])
+
+                        #Update the map
+                        self.RB_simulation.map2origami[particle_id] = [nucleotide]
+
+                        #Update base list
+                        base_nucleotide_list.append(nucleotide)
+                        
+                        #Update particle id
+                        particle_id += 1
+
+                #Add the base particle type and positions to the list
+                rigid_body.sim_particle_types.append("base")
+                rigid_body.sim_particle_positions.append(base_nucleotide_list[0].coordinates["base"])
+
+                #Update nucleotide base particle ids
+                for nucleotide in base_nucleotide_list:
+                    nucleotide.RB_sim_particle_ids["base"] = particle_id
+
+                #Update the map
+                self.RB_simulation.map2origami[particle_id] = base_nucleotide_list
+
+                #Update particle id
+                particle_id += 1
+
+    def prepare_RB_harmonic_bonds(self):
+        '''
+        Prepare RB simulation bonds
+        '''
+        #Initialize harmonic bonds list
+        self.RB_simulation.harmonic_bonds  = {}
+
+        #1. Prepare the phosphate-phosphate backbone bonds
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the forward connection
+                forward_connection = current_nucleotide.forward_connection
+
+                #Check if forward connection exists
+                if forward_connection and forward_connection.type == 'soft':
+                    #Get the simulation particle ids
+                    current_particle_id = forward_connection.current_nucleotide.RB_sim_particle_ids["phosphate"]
+                    next_particle_id    = forward_connection.next_nucleotide.RB_sim_particle_ids["phosphate"]
+
+                    #Add the bond to dictionary
+                    self.RB_simulation.harmonic_bonds[(current_particle_id,next_particle_id)] = "interbody"
+                
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+        #2. Prepare base-phosphate bonds for the soft bodies
+        for soft_body in self.soft_bodies:
+            
+            #Get the nucleotide group
+            for nucleotide_group in soft_body.nucleotide_groups:
+                
+                #Get the nucleotide
+                nucleotide = nucleotide_group.nucleotides[-1] or nucleotide_group.nucleotides[+1]
+
+                #Get the particle ids
+                phosphate_id = nucleotide.RB_sim_particle_ids["phosphate"]
+                base_id      = nucleotide.RB_sim_particle_ids["base"]
+
+                #Add the bond to dictionary
+                self.RB_simulation.harmonic_bonds[(phosphate_id, base_id)] = "p-b"
+
+
+    def prepare_CG3B_particles(self):
+        '''
+        Prepare CG3B particles
+        '''
+
+        #Rigid body simulation
+        self.CG3B_simulation = CG3BodySimulation()
+
+        #Make rigid body simulation map
+        self.CG3B_simulation.map2origami = {}
+
+        #Initialize particle id
+        particle_id = 0
+
+        #Initialize particle and rigid body types
+        self.CG3B_simulation.particle_types   = ['phosphate','base']
+
+        #Initialize particle positions, moment inertia and type ids
+        self.CG3B_simulation.particle_positions      = []
+        self.CG3B_simulation.particle_moment_inertia = []
+        self.CG3B_simulation.particle_type_ids       = []
+       
+        #Initialize number of particles
+        self.CG3B_simulation.num_particles = 0 
+        
+        #Iterate over every rigid body
+        for body in self.rigid_bodies+self.soft_bodies:
+            
+            #Iterate over each nucleotide group in rigid body
+            for nucleotide_group in body.nucleotide_groups:
+
+                #Base nucleotide list
+                base_nucleotide_list = []
+                
+                for direction in [-1,+1]:
+                    
+                    #Check if the nucleotide exists
+                    if nucleotide_group.nucleotides[direction]:
+                        
+                        #Get nucleotide
+                        nucleotide = nucleotide_group.nucleotides[direction]
+                        
+                        #Update particle ids for nucleotide group
+                        nucleotide.CG3B_sim_particle_ids["phosphate"] = particle_id
+
+                        #Add particle type and position to list
+                        self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["phosphate"])
+                        self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0,1.0,1.0]))
+                        self.CG3B_simulation.particle_type_ids.append(0)
+                        
+                        #Update the map
+                        self.CG3B_simulation.map2origami[particle_id] = nucleotide
+
+                        #Update base list
+                        base_nucleotide_list.append(nucleotide)
+                        
+                        #Update particle id
+                        particle_id += 1
+
+                #Add the base particle type and positions to the list
+                self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["base"])
+                self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0,1.0,1.0]))
+                self.CG3B_simulation.particle_type_ids.append(1)
+
+                #Update nucleotide base particle ids
+                for nucleotide in base_nucleotide_list:
+                    nucleotide.CG3B_sim_particle_ids["base"] = particle_id
+
+
+                #Update the map
+                self.CG3B_simulation.map2origami[particle_id] = base_nucleotide_list
+
+                #Update particle id
+                particle_id += 1
+
+        #Assign num particles
+        self.CG3B_simulation.num_particles = particle_id
+
+    def prepare_CG3B_harmonic_bonds(self):
+        '''
+        Prepare CG3B harmonic bonds
+        '''
+        #Initialize harmonic bonds list
+        self.CG3B_simulation.harmonic_bonds  = {}
+
+        #Expansion factor
+        self.CG3B_simulation.expansion_factor = 1.0
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the forward connection
+                forward_connection = current_nucleotide.forward_connection
+
+                #1. Create phosphate-phosphate bond
+                if forward_connection:
+                    
+                    #Get the simulation particle ids
+                    current_particle_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    next_particle_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
+
+                    #Add the phosphate bond to dictionary
+                    if forward_connection.type == 'rigid':
+                        self.CG3B_simulation.harmonic_bonds[(current_particle_id,next_particle_id)] = "p-p-rigid"
+                    elif forward_connection.type == 'cross':
+                        self.CG3B_simulation.harmonic_bonds[(current_particle_id,next_particle_id)] = "p-p-cross"
+                    else:
+                        self.CG3B_simulation.harmonic_bonds[(current_particle_id,next_particle_id)] = "p-p-soft"
+
+                #2. Create base-base bond
+                if forward_connection and forward_connection.type == 'rigid':
+
+                    #Get the simulation particle ids
+                    current_particle_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_particle_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    #Add the phosphate bond to dictionary
+                    self.CG3B_simulation.harmonic_bonds[(current_particle_id,next_particle_id)] = "b-b"
+
+                #3. Create phosphate-base bond
+                phosphate_id = current_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                base_id      = current_nucleotide.CG3B_sim_particle_ids["base"]
+
+                #Add phosphate-base bond to dictionary
+                self.CG3B_simulation.harmonic_bonds[(phosphate_id, base_id)] = "p-b"
+
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+    def prepare_CG3B_harmonic_dihedrals(self):
+        '''
+        Prepare CG3B harmonic dihedrals
+        '''
+        #Initialize harmonic bonds list
+        self.CG3B_simulation.harmonic_dihedrals = {}
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the forward connection
+                forward_connection = current_nucleotide.forward_connection
+
+                #Create backbone:phosphate-base-base-phosphate dihedral
+                if forward_connection and forward_connection.type == 'rigid':
+
+                    #Get the simulation particle ids
+                    current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    
+                    next_phosphate_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    #Add the phosphate bond to dictionary
+                    self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,current_base_id,next_base_id,next_phosphate_id)] = "backbone-dihedral"
+                
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+    def prepare_CG3B_harmonic_angles(self):
+        '''
+        Prepare CG3B harmonic angles
+        '''
+        #Initialize harmonic bonds list
+        self.CG3B_simulation.harmonic_angles = {}
+
+        #1. Create base-base-base harmonic angle
+        for previous_nucleotide in self.null_nucleotides_list:
+            while not previous_nucleotide.next_nucleotide == None:
+                
+                #Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                #Get the forward connection
+                forward_connection = current_nucleotide.forward_connection
+
+                #Get the reverse connection
+                reverse_connection = current_nucleotide.reverse_connection
+
+                
+                if forward_connection and reverse_connection and forward_connection.type == 'rigid' and reverse_connection.type == 'rigid':
+
+                    #Get the simulation particle ids
+                    previous_base_id = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                    current_base_id  = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id     = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    #Add the phosphate bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(previous_base_id, current_base_id, next_base_id)] = "axis-angle"
+                #Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+        #2. Create phosphate-base-phosphate harmonic angle
+        for rigid_body in self.rigid_bodies:
+            for nucleotide_group in rigid_body.nucleotide_groups:
+                #Get the forward and reverse nucleotides
+                forward_nucleotide = nucleotide_group.nucleotides[+1]
+                reverse_nucleotide = nucleotide_group.nucleotides[-1]
+
+                #Get the particle ids
+                forward_phosphate_id = forward_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                reverse_phosphate_id = reverse_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                base_id = forward_nucleotide.CG3B_sim_particle_ids["base"]
+
+                #Add the phosphate bond to dictionary
+                self.CG3B_simulation.harmonic_angles[(forward_phosphate_id, base_id, reverse_phosphate_id)] = "p-b-p-angle"
+
+
+    def update_from_RB_simulation(self, output_gsd_file):
+        '''
+        Update particle coordinates from RB simulation snapshot
+        '''
+        #Read the trajectory
+        t = gsd.hoomd.open(name=output_gsd_file, mode='rb')
+
+        #Get the final snapshot
+        self.RB_final_snapshot = t[-1]
+
+        #Assign the particle positions
+        num_rigid_bodies = self.RB_simulation.num_rigid_bodies
+        num_particles    = self.RB_final_snapshot.particles.N 
+
+        #Get positions and types
+        RB_simulation_particle_positions = self.RB_final_snapshot.particles.position
+        RB_simulation_particle_types     = self.RB_final_snapshot.particles.types
+        RB_simulation_particle_typeids   = self.RB_final_snapshot.particles.typeid
+
+        #Update only the non-rigid body particle positions
+        for particle_id in range(num_rigid_bodies,num_particles):
+            #Get nucleotides
+            nucleotides   = self.RB_simulation.map2origami[particle_id]
+
+            #Get the particle typeid
+            particle_type_id = RB_simulation_particle_typeids[particle_id]
+            
+            #Particle type
+            particle_type = RB_simulation_particle_types[particle_type_id] 
+
+            #Update the positions of particles
+            for nucleotide in nucleotides:
+                nucleotide.coordinates[particle_type] = np.array(RB_simulation_particle_positions[particle_id])
+
+class Vh:
+    '''
+    Virtual helix class
+    '''
+    def __init__(self):
+        self.origami           = None
+        self.vh                = -1
+        self.nucleotide_groups = []
+
+class Connection:
+    '''
+    Connection
+    '''
+    def __init__(self):
+        self.current_nucleotide       = None
+        self.current_nucleotide_group = None
+
+        self.next_nucleotide          = None
+        self.next_nucleotide_group    = None
+
+        self.nucleotide_direction     = None
+        self.strand_direction         = None
+        self.code                     = None
+
+        self.skip_difference          = 0
+
+        self.type                     = None
+        self.crossover_distance       = 1.5
+
+    def determine_connection_code(self):
+        '''
+        1: short range
+        2: crossover
+        3: long range
+        '''
+        
+        #Get key differences
+
+        #Vh difference
+        vh_diff        = self.next_nucleotide.vh - self.current_nucleotide.vh
+
+        #Absolute vh difference
+        abs_vh_diff    = np.abs(vh_diff)
+        
+        #Idx difference
+        idx_diff       = self.next_nucleotide.idx - self.current_nucleotide.idx
+
+        #Absolutde idx difference corrected by the skip difference
+        abs_idx_diff       = np.abs(np.abs(idx_diff) - self.skip_difference)
+        
+        #Direction difference
+        direction_diff = self.next_nucleotide.direction - self.current_nucleotide.direction 
+
+        #Absolute direction difference
+        abs_direction_diff = np.abs(direction_diff)
+
+        #Measure the distance between two nucleotides
+        self.distance  = vectortools.eular_distance(self.current_nucleotide.coordinates['phosphate'], self.next_nucleotide.coordinates['phosphate'])
+
+        if   abs_vh_diff  == 0  and abs_idx_diff <= 1       and abs_direction_diff == 0:
+            self.code = 1
+        elif abs_idx_diff == 0  and abs_direction_diff == 2 and self.distance < self. crossover_distance:
+            self.code = 2
+        else:
+            self.code = 3
+
+    def determine_connection_type(self):
+        '''
+        Rigid or soft
+        '''
+        if self.code   == 1 and self.current_nucleotide_group.type == 'dsDNA' and self.next_nucleotide_group.type == 'dsDNA':
+            self.type = 'rigid'
+        elif self.code == 2 and self.current_nucleotide_group.type == 'dsDNA' and self.next_nucleotide_group.type == 'dsDNA':
+            self.type = 'cross'
+        else:
+            self.type = 'soft'
+
+
+class NucleotideGroup:
+    '''
+    Nucleotide group
+    '''
+    def __init__(self):
+        self.type                = 'ssDNA'
+        self.key                 = None
+        self.nucleotides         = {-1:None, +1:None}
+        self.rigid               = False
+        self.visited             = False
+        self.skip                = False
+        self.valid               = True
+        self.connections         = []
+        self.forward_connections = []
+
+        #Vh, idx values
+        self.vh                  = -1
+        self.idx                 = -1
+
+        #Get the base coordinate
+        self.base_coordinate     = None
+
+        #Simulation parameters
+        self.center_mass         = None              # Center of mass
+        self.moment_inertia      = None              # Moment of intertia
+        self.quaternion          = (1,0,0,0)         # Quaternion
+
+        self.sim_rigid_body_id   = None             # Rigid Body Simulation rigid body id
+        self.sim_rigid_body_type = None             # Rigid Body Simulation rigid body type
+
+        #Insert list
+        self.inserted_groups     = []
+
+    def get_rigid_connected_groups(self):
+        '''
+        Return rigidly connected nucleotide groups
+        '''
+        return [connection.next_nucleotide_group for connection in self.connections if connection.type in ['rigid','cross'] ]
+
+    def initialize(self):
+        '''
+        Calculate center of mass and moment intertia
+        '''
+        self.coordinates = []
+
+        #Store base nucleotides
+        base_list = []
+
+        #Get the phosphate coordinate for forward nucleotide
+        forward_nucleotide = self.nucleotides[+1]
+        if forward_nucleotide: 
+            self.coordinates.append(forward_nucleotide.coordinates['phosphate']) 
+            base_list.append(forward_nucleotide)
+        
+        #Get the phosphate coordinate for reverse nucleotide
+        reverse_nucleotide = self.nucleotides[-1]
+        if reverse_nucleotide:
+            self.coordinates.append(reverse_nucleotide.coordinates['phosphate'])
+            base_list.append(reverse_nucleotide)
+
+        #Add the base coordinate
+        self.coordinates.append(base_list[0].coordinates['base'])
+
+        #Convert the coordinates to array
+        self.coordinates = np.array(self.coordinates)
+
+        #Calculate center of mass
+        self.center_mass    = vectortools.center_mass(self.coordinates)
+
+        #Calculate moment inertia
+        self.moment_inertia = np.array([1.0,1.0,1.0])
+
+class Nucleotide:
+    '''
+    Nucleotide
+    '''
+    def __init__(self):
+        self.strand                       = None      # Strand object
+        self.key                          = None      # Key for the  
+        self.vh                           = None      # Nucleotide's virtual helix
+        self.idx                          = None      # Id along x-axis
+        self.direction                    = None      # 1 is fwd, -1 is reverse
+        self.insert                       = None      # Insert variable 
+        self.coordinates                  = {'base':None,'phosphate':None}
+
+        #Next nucleotide
+        self.next_nucleotide              = None
+        self.prev_nucleotide              = None
+
+        #Forward and reverse connections
+        self.forward_connection           = None
+        self.reverse_connection           = None
+
+        #Number of skips to next nucleotide
+        self.skips_to_next_nucleotide     = 0
+
+        #Nucleotide group
+        self.nucleotide_group             = None 
+
+        # Body / simulation variables
+        self.rigid_body                   = None      # body this nucleotide belongs to
+        self.rigid_body_num               = -1        # body number
+        
+        #Rigid Body simulation parameters
+        self.RB_sim_particle_ids          = {'base':None,'phosphate':None}
+
+        #Coarse Grain Phosphate-Base-Phosphate simulation parameters 
+        self.CG3B_sim_particle_ids        = {'base':None,'phosphate':None}
+
+        #Coarse Grain Single Bead simulation parameters
+        self.CG1B_sim_particle_ids        = {'base':None}
+
+class RigidBody:
+    '''
+    Body Class
+    '''
+    def __init__(self):
+        #Simulation parameters
+        self.center_mass           = None                 # Center of mass
+        self.moment_inertia        = None                 # Moment inertia
+        self.quaternion            = (1,0,0,0)            # Quaternion
+        self.radius                = 0.1                  # Rigid body particle radius
+
+        self.nucleotide_groups     = []                   # Nucleotide groups
+        self.nucleotide_group_keys = []
+        self.coordinates           = []                   # Coordinates
+        self.rigid_body_num        = -1                   # Rigid body num
+
+        self.sim_rigid_body_id     = None                 # Rigid Body Simulation rigid body id
+        self.sim_rigid_body_type   = None                 # Rigid Body Simulation rigid body type
+        
+        #Rigid body type: soft or rigid
+        self.type                  = None                 # rigid or soft
+
+        #Origami object
+        self.origami               = None
+
+        #Vh objects
+        self.vhs                   = {}
+        self.vh_ids                = []
+
+    def assign_rigid_body_to_nucleotide_groups(self):
+        '''
+        Assign rigid body number to nucleotide groups
+        '''
+
+        for nucleotide_group in self.nucleotide_groups:
+            nucleotide_group.rigid_body_num = self.rigid_body_num
+            for direction,nucleotide in nucleotide_group.nucleotides.items():
+                if nucleotide:
+                    nucleotide.rigid_body_num = self.rigid_body_num
+    
+    def get_nucleotide_group_keys(self):
+        '''
+        Store nucleotide group keys in an array
+        '''
+        self.nucleotide_group_keys = []
+
+        for nucleotide_group in self.nucleotide_groups:
+            self.nucleotide_group_keys.append(nucleotide_group.key)
+
+    def initialize(self):
+        '''
+        Calculate center of mass and moment inertia
+        '''
+        self.coordinates = []
+        self.vhs         = {}
+        
+        for nucleotide_group in self.nucleotide_groups:
+            
+            #Get vh id
+            current_vh = nucleotide_group.vh
+
+            #If vh not in the keys, initialize
+            if not current_vh in self.vhs.keys():
+                self.vhs[current_vh] = []
+
+            #Add nucleotide group to vhs list
+            self.vhs[current_vh].append(nucleotide_group)
+
+            #Get the coordinates for forward nucleotide
+            forward_nucleotide = nucleotide_group.nucleotides[+1]
+            if forward_nucleotide: 
+                self.coordinates.append(forward_nucleotide.coordinates['base'])
+                self.coordinates.append(forward_nucleotide.coordinates['phosphate']) 
+            
+            #Get the coordinates for reverse nucleotide
+            reverse_nucleotide = nucleotide_group.nucleotides[-1]
+            if reverse_nucleotide:
+                self.coordinates.append(reverse_nucleotide.coordinates['base'])
+                self.coordinates.append(reverse_nucleotide.coordinates['phosphate']) 
+
+        #Sort vhs keys and keep them
+        self.vh_ids         = sorted(self.vhs.keys()) 
+
+        self.coordinates    = np.array(self.coordinates)
+
+        #Calculate center of mass
+        self.center_mass    = vectortools.center_mass(self.coordinates)
+
+        #Calculate moment inertia
+        self.moment_inertia = np.array([1.0, 1.0, 1.0])
+
+class Simulation:
+    '''
+    Parent simulation class
+    '''
+    def __init__(self):
+        self.origami                  = None
+        self.num_steps                = None
+
+        self.particle_types           = []
+        self.particle_type_ids        = []
+        self.particle_positions       = []
+        self.particle_moment_inertia  = []
+
+        self.harmonic_bonds           = {}
+        self.harmonic_angles          = {}
+        self.harmonic_dihedrals       = {}
+
+        self.harmonic_bond_types      = []
+        self.harmonic_angle_types     = []
+        self.harmonic_dihedral_types  = []
+
+        self.harmonic_bond_params      = {}
+        self.harmonic_angle_params     = {}
+        self.harmonic_dihedral_params  = {}
+
+        self.snapshot                 = None
+
+        #Rigid bodies from Origami structure
+        self.rigid_body_types         = []
+        self.num_rigid_bodies         = 0
+        self.rigid_bodies             = []
+        self.num_particles            = 0
+
+        #Box dimensions
+        self.Lx                       = 0
+        self.Ly                       = 0
+        self.Lz                       = 0
+
+        #Scaling factors
+        self.expansion_factor        = 1.0
+
+    def determine_box_dimensions(self,scale=2.0):
+        '''
+        Estimate the box dimensions from particle coordinates
+        '''
+        self.Lx = math.ceil(scale*self.origami.Lx)
+        self.Ly = math.ceil(scale*self.origami.Ly)
+        self.Lz = math.ceil(scale*self.origami.Lz)
+
+        self.Lmax = np.max([self.Lx,self.Ly,self.Lz])
+
+        print('Box dimensions are: %d-%d-%d'%(self.Lmax,self.Lmax,self.Lmax))
+
+    def initialize_relax_md(self,gpu_id=0):
+        '''
+        Initialize relaxation protocol
+        '''
+        context.initialize("--mode=gpu --gpu=%d"%(gpu_id));
+        relax_sim = context.SimulationContext();
+
+    def take_snapshot(self):
+        '''
+        Take system synapshot and save it to initial configuration file
+        '''
+        self.final_snapshot = self.system.take_snapshot()
+
+    def create_harmonic_bonds(self):
+        '''
+        Create interbody bonds
+        '''
+
+        #Nucleotide number offset
+        for particle_ids, bond_type in self.harmonic_bonds.items():
+            particle_id_1, particle_id_2 = particle_ids
+            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+
+    def create_harmonic_angles(self):
+        '''
+        Create harmonic angles
+        '''
+
+        #Nucleotide number offset
+        for particle_ids, bond_type in self.harmonic_angles.items():
+            particle_id_1, particle_id_2, particle_id_3 = particle_ids
+            self.system.angles.add(bond_type, particle_id_1, particle_id_2, particle_id_3)
+
+    def create_harmonic_dihedrals(self):
+        '''
+        #Create harmonic angles
+        '''
+
+        #Nucleotide number offset
+        for particle_ids, bond_type in self.harmonic_dihedrals.items():
+            particle_id_1, particle_id_2, particle_id_3, particle_id_4 = particle_ids
+            self.system.dihedrals.add(bond_type, particle_id_1, particle_id_2, particle_id_3, particle_id_4)
+
+    def run(self,num_steps=1e5):
+        run(num_steps)
+
+    def run_up_to(self,num_steps=1e4):
+        run_upto(num_steps)
+
+    def read_gsd(self):
+        '''
+        Read gsd file
+        '''
+        self.trajectory     = gsd.hoomd.open(self.gsd_filename,'rb')
+        self.final_snapshot = self.trajectory[-1]
+
+    def folding_protocol(self,nvt_steps=1e5,langevin_steps=1e6):
+        '''
+        Folding protocol
+        '''
+
+        #1. Use nvt integrator
+        if nvt_steps:
+            self.nvt.enable()
+            run(nvt_steps)
+            self.nvt.disable()
+
+        #2. Use langevin integrator
+        if langevin_steps:
+            self.langevin.enable()
+            run(langevin_steps)
+            self.langevin.disable()
+
+    def set_special_pair_potentials(self):
+        '''
+        Set special pair potentials
+        '''
+
+    def create_special_pair_potentials(self):
+        '''
+        Create special pair potentials
+        '''
+
+    def dump_settings(self,output_fname,save_period=1e4):
+        '''
+        Dump settings
+        '''
+        #Assign the output filename
+        self.gsd_filename = output_fname 
+        
+        dump.gsd(output_fname,
+                       period=save_period,
+                       group=group.all(),
+                       overwrite=True);
+
+    def set_nvt_simulation_settings(self,time_step=0.0001, kT=0.2):
+        md.integrate.mode_standard(dt=time_step, aniso=True);
+        
+        #Get all particles
+        all = group.all();
+        self.nvt = md.integrate.nvt(group=all, kT=kT, tau=1.0);
+        self.nvt.disable()
+
+    def set_langevin_simulation_settings(self,time_step=0.0001, kT=0.2, rand_seed=42): 
+        md.integrate.mode_standard(dt=time_step, aniso=True);
+        
+        #Get all particles
+        all = group.all();
+
+        self.langevin = md.integrate.langevin(group=all, kT=kT, seed=rand_seed);
+        self.langevin.disable()
+
+class RigidBodySimulation(Simulation):
+    '''
+    Rigid body simulation class for Cadnano designs
+    '''
+
+    def __init__(self):
+        #Initialize the parent simulation class
+        super().__init__()
+
+    def set_interbody_harmonic_bond(self,r0=0.745,k0=1.0):
+        '''
+        Set interbody harmonic bond parameters
+        '''
+        self.harmonic_bond_params['interbody'] = {'r0':r0,'k0':k0}
+
+    def make_snapshot(self,expansion_factor=1.0):
+        '''
+        Initialize particle positions, moment of inertia and velocities
+        '''
+        
+        #Assign expansion factor
+        self.expansion_factor = expansion_factor
+        
+        #Make a snapshat from rigid body particle centers
+        self.snapshot = data.make_snapshot(N   = self.num_particles,
+                                           box = data.boxdim(Lx=self.Lmax, 
+                                                             Ly=self.Lmax, 
+                                                             Lz=math.ceil(self.expansion_factor*self.Lmax)),
+                                           particle_types = self.particle_types,
+                                           bond_types     = ['interbody','p-b'],
+                                           angle_types    = [],
+                                           dihedral_types = []
+                                           );
+
+    def initialize_particles(self):
+        '''
+        Initialize rigid body centers and velocities
+        '''
+        #Assign particle positions and moment inertia
+        self.snapshot.particles.position[:]       = [np.array([x[0],x[1],self.expansion_factor*x[2]]) for x in self.particle_positions]
+        self.snapshot.particles.moment_inertia[:] = self.particle_moment_inertia
+        
+        #Assign particle type ids
+        self.snapshot.particles.typeid[:]     = self.particle_type_ids 
+
+        #Assign velocities
+        self.snapshot.particles.velocity[:]   = np.random.normal(0.0, np.sqrt(0.8 / 1.0), [self.snapshot.particles.N, 3]);
+
+    def create_rigid_bodies(self):
+        # Read the snapshot and create neighbor list
+        self.system = init.read_snapshot(self.snapshot);
+
+        # Create rigid particles
+        self.rigid = md.constrain.rigid();
+
+        for rigid_body in self.rigid_bodies:
+            
+            #Get rigid body type
+            rigid_body_type      = rigid_body.sim_rigid_body_type
+            
+            #Subtract rigid body center of mass from every particle position
+            particle_positions  = [ particle_position-rigid_body.center_mass for particle_position in rigid_body.sim_particle_positions]
+
+            #Set rigid body parameters
+            self.rigid.set_param(rigid_body_type,
+                                types     = rigid_body.sim_particle_types,
+                                positions = particle_positions);
+
+        #Create rigid bodies
+        self.rigid.create_bodies()
+
+    def set_harmonic_bonds(self,spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_bond = md.bond.harmonic()
+        self.harmonic_bond.bond_coeff.set('interbody', k=spring_constant, r0=0.745);
+        self.harmonic_bond.bond_coeff.set('p-b'      , k=spring_constant, r0=1.125);
+
+        #Fix diameters for visualization
+        for i in range(0, self.num_rigid_bodies):
+            self.system.particles[i].diameter = 2.0
+        for i in range(self.num_rigid_bodies, len(self.system.particles)):
+            self.system.particles[i].diameter = 0.8
+
+    def set_lj_potentials(self, sigma=1.0):
+        '''
+        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        '''
+
+        #Set neighbor list
+        self.nl       = md.nlist.cell();
+
+        #Save sigma value
+        self.lj_sigma = sigma 
+
+        #Prepare LJ potential
+        wca = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl)
+        wca.set_params(mode='shift')
+
+        #Make other interactions off
+        wca.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0 , sigma=sigma, r_cut=0)
+        wca.pair_coeff.set('phosphate','phosphate'                 , epsilon=1.0 , sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        wca.pair_coeff.set('base','phosphate'                      , epsilon=1.0 , sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        
+    def set_nvt_simulation_settings(self,time_step=0.0001, kT=1.0):
+        md.integrate.mode_standard(dt=time_step, aniso=True);
+        
+        #Get the first rigid body
+        rigid_body_1 = group.type(type=self.particle_types[0]);
+        
+        #Get all the rigid body centers
+        rigid      = group.rigid_center();
+        
+        #Remove first rigid body from the list
+        rigid     = group.difference('diff',a=rigid,b=rigid_body_1);
+        
+        #Get the non-rigid particle group
+        non_rigid = group.nonrigid();
+
+        combined  = group.union('combined',rigid, non_rigid);
+        self.nvt = md.integrate.nvt(group=combined, kT=kT, tau=1.0);
+        self.nvt.disable()
+
+    def set_langevin_simulation_settings(self,time_step=0.0001, kT=1.0, rand_seed=42): 
+        md.integrate.mode_standard(dt=time_step, aniso=True);
+        
+        #Get the first rigid body
+        rigid_body_1 = group.type(type=self.particle_types[0]);
+        
+        #Get all the rigid body centers
+        rigid      = group.rigid_center();
+        
+        #Remove first rigid body from the list
+        rigid      = group.difference('diff',a=rigid,b=rigid_body_1);
+        
+        #Get the non-rigid particle group
+        non_rigid  = group.nonrigid();
+
+        combined      = group.union('combined',rigid, non_rigid);
+        self.langevin = md.integrate.langevin(group=combined, kT=kT, seed=rand_seed);
+        self.langevin.disable()
+
+class CG3BodySimulation(Simulation):
+    '''
+    Phosphate - Base - Phosphate CG simulation class
+    '''
+    def __init__(self):
+        #Initialize the parent simulation class
+        super().__init__()
+
+    def make_snapshot(self,expansion_factor=1.0):
+        '''
+        Initialize particle positions, moment of inertia and velocities
+        '''
+        #Assign expansion factor along z-axis
+        self.expansion_factor = expansion_factor
+
+        #Make a snapshat from rigid body particle centers
+        self.snapshot = data.make_snapshot(N   = self.num_particles,
+                                           box = data.boxdim(Lx=self.Lmax, 
+                                                             Ly=self.Lmax, 
+                                                             Lz=math.ceil(self.expansion_factor*self.Lmax)),
+                                           particle_types = self.particle_types,
+                                           bond_types     = ['p-p-rigid','p-p-soft','p-p-cross','b-b','p-b'],
+                                           angle_types    = ['axis-angle','p-b-p-angle'],
+                                           dihedral_types = ['backbone-dihedral']
+                                           );
+
+    def initialize_particles(self):
+        '''
+        Initialize rigid body centers and velocities
+        '''
+        #Assign particle positions, moment inertia and type id
+        self.snapshot.particles.position[:]       = [np.array([x[0],x[1],self.expansion_factor*x[2]]) for x in self.particle_positions]
+        self.snapshot.particles.moment_inertia[:] = self.particle_moment_inertia
+        self.snapshot.particles.typeid[:]         = self.particle_type_ids
+
+        #Assign velocities
+        self.snapshot.particles.velocity[:] = np.random.normal(0.0, np.sqrt(0.8 / 1.0), [self.snapshot.particles.N, 3]);
+
+        # Read the snapshot and create neighbor list
+        self.system = init.read_snapshot(self.snapshot);
+
+    def set_lj_potentials(self, sigma=1.0):
+        '''
+        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        '''
+
+        #Set neighbor list
+        self.nl       = md.nlist.cell();
+
+        #Save sigma value
+        self.lj_sigma = sigma 
+
+        #Prepare LJ potential
+        wca = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl)
+        wca.set_params(mode='shift')
+
+        #Make other interactions off
+        wca.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0 , sigma=sigma, r_cut=0)
+        wca.pair_coeff.set('phosphate','phosphate'                 , epsilon=1.0,  sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+
+    def set_harmonic_bonds(self,spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_bond = md.bond.harmonic()
+        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=spring_constant  ,r0=0.745);
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=spring_constant  ,r0=0.745);
+        self.harmonic_bond.bond_coeff.set('p-p-soft' , k=spring_constant  ,r0=0.745);
+        self.harmonic_bond.bond_coeff.set('b-b'      , k=spring_constant  ,r0=0.34);
+        self.harmonic_bond.bond_coeff.set('p-b'      , k=spring_constant  ,r0=1.125);
+        
+        #Fix diameters for visualization
+        for i in range(0, len(self.system.particles)):
+            self.system.particles[i].diameter = 0.8
+
+    def set_harmonic_angles(self,spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_angle = md.angle.harmonic()
+        self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi);
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=np.pi);
+
+    def set_harmonic_dihedrals(self,spring_constant=1000.0):
+        '''
+        #Set harmonic dihedral
+        '''
+        
+        def harmonic_dihedral(theta, kappa, theta0):
+            V = 0.5 * kappa * (theta-theta0)**2;
+            F = -kappa*(theta-theta0);
+            return (V, F)
+
+        dtable = md.dihedral.table(width=1000)
+        dtable.dihedral_coeff.set('backbone-dihedral', func=harmonic_dihedral, coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+
+class CG1BodySimulation(Simulation):
+    '''
+    Single bead model for simulation
+    '''
+    def __init__(self):
+        self.origami = None
+
+def main():
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-i"   ,"--input",     type=str,   help="Cadnano json file" )
+    parser.add_argument("-o"   ,"--output",    type=str,   help="Output directory",    default='.')
+    parser.add_argument("-s"   ,"--scale",     type=float, help="Box scale",           default=2.0)
+    parser.add_argument("-e"   ,"--expansion", type=float, help="Expansion factor" ,   default=1.0)
+    parser.add_argument("-lj"  ,"--lj",        action='store_true', help="Turn LJ on", default=False)
+    parser.add_argument("-gpu" ,"--gpu",       type=int,   help="Id of gpu to run",    default=0)
+   
+    args = parser.parse_args()
+    
+    #Assign the parameters
+    input_filename   = args.input
+    output_directory = args.output
+    box_scale        = args.scale
+    lj_on            = args.lj
+    gpu_id           = args.gpu
+    expansion_factor = args.expansion
+
+    #Check if input file exists
+    if not os.path.isfile(input_filename):
+        sys.exit('Input file does not exist!')
+
+    #Check if output directory exists
+    if not os.path.isdir(output_directory):
+        sys.exit('Output directory does not exist!')
+
+    #Define output filename
+    head, tail      = os.path.split(input_filename)
+    root, ext       = os.path.splitext(tail)
+    
+    #Simulation output files
+    RB_output_filename   = output_directory+'/'+root+'_RB.gsd'
+    CG3B_output_filename = output_directory+'/'+root+'_CG3B.gsd'
+
+    #Initialize cadnano
+    app = cadnano.app()
+    doc = app.document = Document()
+
+    #Read cadnano input file
+    doc.readFile(input_filename);
+
+    #Parse the structure for simulation
+    new_origami      = Origami()
+    new_origami.part = doc.activePart()
+    new_origami.get_oligos()
+    new_origami.read_oligos()
+    new_origami.create_nucleotide_groups()
+    new_origami.incorporate_skips()
+    new_origami.incorporate_inserts()
+    new_origami.create_connections()
+    new_origami.create_vh_neighbor_map()
+    new_origami.cluster_nucleotide_groups()
+    new_origami.shift_nucleotides()
+    new_origami.center_origami()
+    new_origami.determine_box_dimensions()
+    
+    #Prepare for Rigid-Body simulation
+    new_origami.prepare_RB_rigid_body_centers()
+    new_origami.prepare_RB_rigid_body_particles()
+    new_origami.prepare_RB_harmonic_bonds()
+
+    #Start the RB simulation
+    RB_simulation         = new_origami.RB_simulation
+    RB_simulation.origami = new_origami
+    RB_simulation.determine_box_dimensions(box_scale)
+    RB_simulation.initialize_relax_md(gpu_id)
+    RB_simulation.make_snapshot()
+    RB_simulation.initialize_particles()
+    RB_simulation.create_rigid_bodies()
+    RB_simulation.create_harmonic_bonds()
+    RB_simulation.set_harmonic_bonds()
+    #Turn on LJ potentials
+    if lj_on: RB_simulation.set_lj_potentials()
+    RB_simulation.set_langevin_simulation_settings()
+    RB_simulation.set_nvt_simulation_settings()
+    RB_simulation.dump_settings(RB_output_filename)
+    RB_simulation.take_snapshot()
+    RB_simulation.folding_protocol(nvt_steps=1e4,langevin_steps=None)
+
+    #Update Origami particle positions, velocities and quaternions
+    new_origami.update_from_RB_simulation(RB_output_filename)
+    
+    #Prepare for CG3B simulation
+    new_origami.prepare_CG3B_particles()
+    new_origami.prepare_CG3B_harmonic_bonds()
+    new_origami.prepare_CG3B_harmonic_angles()
+    new_origami.prepare_CG3B_harmonic_dihedrals()
+    
+    #Start the CG3B simulation
+    CG3B_simulation         = new_origami.CG3B_simulation
+    CG3B_simulation.origami = new_origami
+    CG3B_simulation.determine_box_dimensions(box_scale)
+    CG3B_simulation.initialize_relax_md(gpu_id)
+    CG3B_simulation.make_snapshot(expansion_factor)
+    CG3B_simulation.initialize_particles()
+    
+    CG3B_simulation.create_harmonic_bonds()
+    CG3B_simulation.set_harmonic_bonds()
+    CG3B_simulation.create_harmonic_angles()
+    CG3B_simulation.set_harmonic_angles()
+    CG3B_simulation.create_harmonic_dihedrals()
+    CG3B_simulation.set_harmonic_dihedrals()
+    #Turn on LJ potentials
+    if lj_on: CG3B_simulation.set_lj_potentials()
+    
+    CG3B_simulation.set_langevin_simulation_settings()
+    CG3B_simulation.set_nvt_simulation_settings()
+    CG3B_simulation.dump_settings(CG3B_output_filename)
+    CG3B_simulation.take_snapshot()
+    CG3B_simulation.folding_protocol(nvt_steps=1e7,langevin_steps=1e7)
+    
+if __name__ == "__main__":
+  main()
