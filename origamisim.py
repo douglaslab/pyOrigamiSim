@@ -38,7 +38,7 @@ class Origami:
         
         #Geometrical parameters
         self.rise_per_bp                   =  0.34
-        self.angle_per_bp                  = -34.3/180.0*np.pi
+        self.angle_per_bp                  =  34.3/180.0*np.pi
 
         self.null_nucleotides_list         = []
 
@@ -639,9 +639,13 @@ class Origami:
         Given a vh and a index, returns (x,y,z)
         for the sidechain pts and backbones fwd and rev
         '''
-        axis_pts = self.part.getCoordinates(vh)[0][index]
-        fwd_pts  = self.part.getCoordinates(vh)[1][index]
-        rev_pts  = self.part.getCoordinates(vh)[2][index]
+
+        #Need to reverse the sign of y-axis(it could be any axis) to make the coordinate system right-handed
+        #Cadnano coordinate system is left-handed, not compatible with right-handed A-DNA
+         
+        axis_pts = self.part.getCoordinates(vh)[0][index]*(1,-1,1)
+        fwd_pts  = self.part.getCoordinates(vh)[1][index]*(1,-1,1)
+        rev_pts  = self.part.getCoordinates(vh)[2][index]*(1,-1,1)
 
         return {-1:rev_pts, 0:axis_pts, 1:fwd_pts}
 
