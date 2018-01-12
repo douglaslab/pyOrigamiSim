@@ -1913,7 +1913,7 @@ def main():
     CG3B_simulation.set_nvt_simulation_settings()
     CG3B_simulation.dump_settings(CG3B_output_filename)
     CG3B_simulation.take_snapshot()
-    CG3B_simulation.folding_protocol(nvt_steps=1e7,langevin_steps=1e7)
+    CG3B_simulation.folding_protocol(nvt_steps=1e6,langevin_steps=1e7)
     
 if __name__ == "__main__":
   main()
