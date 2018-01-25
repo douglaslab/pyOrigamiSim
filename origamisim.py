@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # @Date    : 2017-12-09 13:25:51
 # @Author  : Tural Aksel (turalaksel@gmail.com)
@@ -1558,6 +1558,19 @@ class RigidBody:
         # Vh objects
         self.vhs                   = {}
         self.vh_idNums             = []
+
+        # Dimension parameters
+        self.Lx                    = None
+        self.Ly                    = None
+        self.Lz                    = None
+        self.Lmax                  = None
+
+    def determine_dimensions(self):
+        '''
+        Determine dimensions
+        '''
+        self.Lx, self.Ly, self.Lz = np.max(self.coordinates, axis=0) - np.min(self.coordinates, axis=0)
+        self.Lmax = max(self.Lx, self.Ly, self.Lz)
 
     def create_virtual_helices(self):
         '''
