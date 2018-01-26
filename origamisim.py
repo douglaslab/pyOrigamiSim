@@ -1610,7 +1610,7 @@ class RigidBody:
             self.vhs[current_vh].sort_nucleotide_groups()
 
             # Create sets
-            self.vhs[current_vh].create_nucleotide_group_sets()
+            #self.vhs[current_vh].create_nucleotide_group_sets()
 
     def assign_rigid_body_to_nucleotide_groups(self):
         '''
