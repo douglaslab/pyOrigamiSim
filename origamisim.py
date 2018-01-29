@@ -1038,6 +1038,142 @@ class Origami:
         # Assign num particles
         self.CG3B_simulation.num_particles = particle_id
 
+    def prepare_CG3B_rigid_body_lj_map(self):
+        '''
+        Prepare CG3B rigid body lj map
+        '''
+        self.CG3B_simulation.lj_map = {'b-b':[],'p-b':[],'p-p':[]}
+
+        # Iterate over particle pairs
+        for i in range(len(self.CG3B_simulation.particle_types)):
+            
+            # Get first particle
+            particle_type_a = self.CG3B_simulation.particle_types[i]
+            
+            # Parse particle type a
+            type_a_atom, type_a_rb, type_a_vh = particle_type_a.split('.')
+
+            for j in range(i+1, len(self.CG3B_simulation.particle_types)):
+
+                # Get second particle
+                particle_type_b = self.CG3B_simulation.particle_types[j]
+                
+                # Parse particle type b
+                type_b_atom, type_b_rb, type_b_vh = particle_type_b.split('.')
+
+                # 1. Add bases in neighbor helices with the same
+                if(type_a_atom == 'base' and type_b_atom == 'base' and
+                   type_a_rb == type_b_rb and int(type_b_vh) in self.vh_neighbor_map[int(type_a_vh)]):
+
+                    # Add interaction to list
+                    self.CG3B_simulation.lj_map['b-b'].append([particle_type_a, particle_type_b])
+                # 2. Add phosphate interactions between different rigid bodies
+                elif(type_a_atom == 'phosphate' and type_b_atom == 'phosphate' and
+                     not type_a_rb == type_b_rb):
+
+                    # Add interaction to list
+                    self.CG3B_simulation.lj_map['p-p'].append([particle_type_a, particle_type_b])
+
+    def prepare_CG3B_rigid_body_particles(self):
+        '''
+        Prepare CG3B rigid body particles
+        '''
+        # Rigid body simulation
+        self.CG3B_simulation = CG3BodySimulation()
+
+        # Make rigid body simulation map
+        self.CG3B_simulation.map2origami = {}
+
+        # Initialize particle id
+        particle_id = 0
+
+        # Initialize particle and rigid body types
+        self.CG3B_simulation.particle_types   = []
+        self.CG3B_simulation.particle_dict    = {}
+
+        # Initialize particle positions, moment inertia and type ids
+        self.CG3B_simulation.particle_positions      = []
+        self.CG3B_simulation.particle_moment_inertia = []
+        self.CG3B_simulation.particle_type_ids       = []
+
+        # Initialize number of particles
+        self.CG3B_simulation.num_particles = 0
+
+        # Iterate over every rigid body
+        for body in self.rigid_bodies+self.soft_bodies:
+            # Body id
+            body_id = body.rigid_body_num
+            
+            # Iterate over each nucleotide group in rigid body
+            for nucleotide_group in body.nucleotide_groups:
+
+                # Base nucleotide list
+                base_nucleotide_list = []
+
+                # Virtual helix id
+                vh_id = nucleotide_group.vh
+                
+                # Phosphate and base type names. -1 is a dummy number
+                phosphate_type = "phosphate.%d.-1" % (body_id)
+                base_type      = "base.%d.%d" % (body_id, vh_id)
+
+                # Make soft body types identical
+                if body.type == 'ssDNA':
+                    phosphate_type = "phosphate.-1.-1"
+                    base_type      = "base.-1.-1"
+
+                # If the types are not in the list, add them to the particle lists
+                if phosphate_type not in self.CG3B_simulation.particle_dict:
+                    self.CG3B_simulation.particle_dict[phosphate_type] = len(self.CG3B_simulation.particle_types)
+                    self.CG3B_simulation.particle_types.append(phosphate_type)
+                
+                if base_type not in self.CG3B_simulation.particle_dict:
+                    self.CG3B_simulation.particle_dict[base_type] = len(self.CG3B_simulation.particle_types)
+                    self.CG3B_simulation.particle_types.append(base_type)
+
+                for direction in [-1, +1]:
+
+                    # Check if the nucleotide exists
+                    if nucleotide_group.nucleotides[direction]:
+
+                        # Get nucleotide
+                        nucleotide = nucleotide_group.nucleotides[direction]
+
+                        # Update particle ids for nucleotide group
+                        nucleotide.CG3B_sim_particle_ids["phosphate"] = particle_id
+
+                        # Add particle type and position to list
+                        self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["phosphate"])
+                        self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
+                        self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[phosphate_type])
+
+                        # Update the map
+                        self.CG3B_simulation.map2origami[particle_id] = nucleotide
+
+                        # Update base list
+                        base_nucleotide_list.append(nucleotide)
+
+                        # Update particle id
+                        particle_id += 1
+
+                # Add the base particle type and positions to the list
+                self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["base"])
+                self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
+                self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[base_type])
+
+                # Update nucleotide base particle ids
+                for nucleotide in base_nucleotide_list:
+                    nucleotide.CG3B_sim_particle_ids["base"] = particle_id
+
+                # Update the map
+                self.CG3B_simulation.map2origami[particle_id] = base_nucleotide_list
+
+                # Update particle id
+                particle_id += 1
+
+        # Assign num particles
+        self.CG3B_simulation.num_particles = particle_id
+
     def prepare_CG3B_harmonic_bonds(self):
         '''
         Prepare CG3B harmonic bonds
@@ -1658,7 +1794,7 @@ class RigidBody:
         # Calculate moment inertia
         self.moment_inertia  = np.array([1.0, 1.0, 1.0])
 
-        #Determine dimensions
+        # Determine dimensions
         self.determine_dimensions()
 
         # Create virtual helices
@@ -1706,7 +1842,6 @@ class Simulation:
         # Scaling factors
         self.expansion_factor        = 1.0
 
-
     def read_distances(self):
         '''
         Read distances for the bonds
@@ -1729,10 +1864,10 @@ class Simulation:
 
             distance_a_b = vectortools.eular_distance(particle_pos_a, particle_pos_b)
 
-            #Add distance to list
-            self.bond_distances[bond_type][(particle_id_a,particle_id_b)] = distance_a_b
+            # Add distance to list
+            self.bond_distances[bond_type][(particle_id_a, particle_id_b)] = distance_a_b
 
-    def make_init_gsd(self,init_filename):
+    def make_init_gsd(self, init_filename):
         '''
         Make init gsd file
         '''
@@ -1931,8 +2066,9 @@ class RigidBodySimulation(Simulation):
         # Get the maximum sides for the rigid bodies
         max_rigid_body_dimensions = max([rigid_body.Lmax for rigid_body in self.origami.rigid_bodies])
 
-        # Determine maximum radius and maximum vertices 
-        maximum_radius, maximum_vertices = vectortools.overestimate_sphere_radius(len(self.rigid_bodies), max_rigid_body_dimensions)
+        # Determine maximum radius and maximum vertices
+        maximum_radius, maximum_vertices = (vectortools.overestimate_sphere_radius(
+                                            len(self.rigid_bodies), max_rigid_body_dimensions))
 
         # Determine nn-distance for the fiven sphere radius
         nn_distance = vectortools.nn_dist_on_sphere(maximum_radius, len(self.rigid_bodies))
@@ -1945,7 +2081,7 @@ class RigidBodySimulation(Simulation):
         '''
         Get min and max interbody distances
         '''
-        distance_list = [ self.bond_distances['interbody'][key] for key in self.bond_distances['interbody'] ]
+        distance_list = [self.bond_distances['interbody'][key] for key in self.bond_distances['interbody']]
         self.min_interbody_distance = min(distance_list)
         self.max_interbody_distance = max(distance_list)
 
@@ -1955,7 +2091,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Init system from gsd
-        self.system = init.read_gsd(filename=gsd_file, restart=restart_file)
+        self.system = init.read_gsd(filename=init_file, restart=restart_file)
 
         # Update particle positions
         self.origami.update_from_RB_simulation(restart_file)
@@ -2225,12 +2361,46 @@ class CG3BodySimulation(Simulation):
         self.lj_sigma = sigma
 
         # Prepare LJ potential
-        wca = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl)
-        wca.set_params(mode='shift')
+        lj_potential = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl)
+        lj_potential.set_params(mode='shift')
 
         # Make other interactions off
-        wca.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
-        wca.pair_coeff.set('phosphate', 'phosphate', epsilon=1.0,  sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        lj_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
+        lj_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=1.0,  sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+
+    def set_rigid_body_lj_potentials(self):
+        '''
+        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        '''
+
+        # Set neighbor list
+        self.nl_lj = md.nlist.stencil()
+
+        # Save sigma value
+        self.lj_sigma = {'p-p':1.0,'b-b':2.0,'p-b':1.0}
+
+        # Maximum sigma value in the system
+        max_sigma = 2.0
+        
+        # Prepare LJ potential
+        lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
+        lj_potential.set_params(mode='shift')
+
+        # Make all interactions off
+        lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
+                                    epsilon=0.0, sigma=sigma, r_cut=0)
+
+        # 1. Set inter-rigid body lj parameters  
+        for type_a, type_b in self.lj_map['p-p']:
+            lj_potential.pair_coeff.set(type_a, type_b, epsilon=1.0, sigma=self.lj_sigma['p-p'], r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
+
+        # 2. Set inter-helical lj parameters
+        for type_a, type_b in self.lj_map['b-b']:
+            lj_potential.pair_coeff.set(type_a, type_b, epsilon=1.0, sigma=self.lj_sigma['b-b'], r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
+
+        # 3. Set base-phosphate lj parameters
+        for type_a, type_b in self.lj_map['p-b']:
+            lj_potential.pair_coeff.set(type_a, type_b, epsilon=1.0, sigma=self.lj_sigma['p-b'], r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
 
     def set_harmonic_bonds(self, spring_constant=1000.0):
         '''
@@ -2285,9 +2455,9 @@ def main():
     parser.add_argument("-o", "--output",    type=str,   help="Output directory",       default='.')
     parser.add_argument("-s", "--scale",     type=float, help="Box scale",              default=1.0)
     parser.add_argument("-e", "--expansion", type=float, help="Expansion factor",      default=1.0)
-    parser.add_argument("-lj", "--lj",        action='store_true', help="Turn LJ on",    default=False)
-    parser.add_argument("-gpu", "--gpu",       type=int,   help="Id of gpu to run",       default=0)
-    parser.add_argument("-gsd", "--gsd",       type=str,   help="Initialization gsd file", default="init.gsd")
+    parser.add_argument("-lj", "--lj",       action='store_true', help="Turn LJ on",    default=False)
+    parser.add_argument("-gpu", "--gpu",     type=int,   help="Id of gpu to run",       default=0)
+    parser.add_argument("-gsd", "--gsd",     type=str,   help="Initialization gsd file", default="init.gsd")
 
     args = parser.parse_args()
 
@@ -2317,8 +2487,8 @@ def main():
     RB_restart_filename  = output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = output_directory+'/'+root+'_RB.gsd'
 
-    CG3B_init_filename     = output_directory+'/'+root+'_CG3B_init.gsd'
-    CG3B_restart_filename  = output_directory+'/'+root+'_CG3B_restart.gsd'
+    # CG3B_init_filename     = output_directory+'/'+root+'_CG3B_init.gsd'
+    # CG3B_restart_filename  = output_directory+'/'+root+'_CG3B_restart.gsd'
     CG3B_output_filename   = output_directory+'/'+root+'_CG3B.gsd'
 
     # Initialize cadnano
@@ -2361,18 +2531,18 @@ def main():
     RB_simulation.estimate_spherical_proj_params()
 
     # Check if the restart or init file exists
-    if  os.path.isfile(init_gsd_file) and os.path.isfile(RB_restart_filename):
-        RB_simulation.init_from_gsd(init_gsd_file and RB_restart_filename)
+    if os.path.isfile(init_gsd_file) and os.path.isfile(RB_restart_filename):
+        RB_simulation.init_from_gsd(init_gsd_file, RB_restart_filename)
     else:
         RB_simulation.make_snapshot()
         RB_simulation.initialize_particles()
         RB_simulation.make_init_gsd(RB_init_filename)
-
+    
     RB_simulation.create_rigid_bodies()
     RB_simulation.create_harmonic_bonds()
     RB_simulation.create_dummy_bonds()
     RB_simulation.create_special_bonds()
-    RB_simulation.create_wall(radius=60)
+    RB_simulation.create_wall(radius=30)
     RB_simulation.read_distances()
     RB_simulation.get_min_max_interbody_distances()
 
