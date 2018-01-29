@@ -1259,6 +1259,7 @@ class VirtualHelix:
         self.nucleotide_group_sets = []
         self.min_idx               = None
         self.max_idx               = None
+        self.idx_list              = None
 
     def sort_nucleotide_groups(self):
         '''
@@ -1270,63 +1271,57 @@ class VirtualHelix:
         self.min_idx = self.nucleotide_groups[0].idx
         self.max_idx = self.nucleotide_groups[-1].idx
 
+        # Keep idx list
+        self.idx_dict = {group.idx: group for group in self.nucleotide_groups}
+
     def create_nucleotide_group_sets(self):
         '''
         Create Nucleotide group sets
         '''
         self.num_groups_per_set    = self.origami.num_groups_per_set
         self.radius_per_set        = self.origami.radius_per_set
-        self.set_start_idx         = np.arange(self.min_idx, self.max_idx+1, self.num_groups_per_set)
 
         # Initialize group sets
         self.nucleotide_group_sets = []
 
-        # 1. Create nucleotide group sets
-        for start_idx in self.set_start_idx[:-1]:
-            # Create nucleotide group set
-            new_nucleotide_group_set    = NucleotideGroupSet()
+        # Initialize num elements in the stack
+        num_elements_in_group = 0
 
-            # Assign vh
-            new_nucleotide_group_set.vh = self
+        # Create nucleotide group sets
+        for current_idx in range(self.min_idx, self.max_idx):
 
-            # Pick the right nucleotide groups
-            select_nucleotide_groups = [nucleotide_group for nucleotide_group in self.nucleotide_groups
-                                        if nucleotide_group.idx >= start_idx and
-                                        nucleotide_group.idx < start_idx+self.num_groups_per_set]
+            # Check if idx exists in the list
+            if current_idx not in self.idx_dict:
+                num_elements_in_group = 0
+                continue
 
-            # Store nucleotide groups
-            new_nucleotide_group_set.nucleotide_groups = sorted(select_nucleotide_groups, key=lambda x: x.idx)
+            # If there is no element in the stack create new NucleotideGroupSet
+            if num_elements_in_group == 0:
 
-            # Store center idx
-            new_nucleotide_group_set.center_idx  = math.floor(start_idx + 0.5*self.num_groups_per_set)
+                # Create nucleotide group set
+                new_nucleotide_group_set = NucleotideGroupSet()
 
-            # Store center coordinates
-            new_nucleotide_group_set.center_mass = self.origami.center_coordinates[(self.vh,
-                                                                                    new_nucleotide_group_set.center_idx
-                                                                                    )]
+                # Assign vh
+                new_nucleotide_group_set.vh = self
 
-            # Assign radius
-            new_nucleotide_group_set.radius      = self.radius_per_set
+                # Assign radius
+                new_nucleotide_group_set.radius = self.radius_per_set
 
-            # Assign number of elements
-            new_nucleotide_group_set.num_groups  = len(select_nucleotide_groups)
+                # Initialize group list
+                new_nucleotide_group_set.nucleotide_groups = []
 
-            # Assign number of elements per set
-            new_nucleotide_group_set.num_groups_per_set = self.origami.num_groups_per_set
+                # Add new nucleotide group to the list
+                self.nucleotide_group_sets.append(new_nucleotide_group_set)
 
-            # Add nucleotide groupset to list
-            self.nucleotide_group_sets.append(new_nucleotide_group_set)
+            # Add nucleotide group to the most recent set
+            self.nucleotide_group_sets[-1].nucleotide_groups.append(self.idx_dict[current_idx])
 
-        # 2. Create single element nucleotide group sets
-        select_nucleotide_groups = [nucleotide_group for nucleotide_group in self.nucleotide_groups
-                                    if nucleotide_group.idx >= self.set_start_idx[-1] and
-                                    nucleotide_group.idx <= self.max_idx]
+            # Update number of elements
+            num_elements_in_group += 1
 
-        for nucleotide_group in select_nucleotide_groups:
-            new_nucleotide_group_set = NucleotideGroupSet()
-            new_nucleotide_group_set.nucleotide_groups = [nucleotide_group]
-            new_nucleotide_group_set.num_groups        = 1
-            new_nucleotide_group_set.vh                = self
+            # If number of elements match the maximum number of elements per set, reset the number
+            if num_elements_in_group is self.num_groups_per_set:
+                num_elements_in_group = 0
 
 
 class Connection:
@@ -1610,7 +1605,7 @@ class RigidBody:
             self.vhs[current_vh].sort_nucleotide_groups()
 
             # Create sets
-            #self.vhs[current_vh].create_nucleotide_group_sets()
+            self.vhs[current_vh].create_nucleotide_group_sets()
 
     def assign_rigid_body_to_nucleotide_groups(self):
         '''
@@ -1663,6 +1658,9 @@ class RigidBody:
         # Calculate moment inertia
         self.moment_inertia  = np.array([1.0, 1.0, 1.0])
 
+        #Determine dimensions
+        self.determine_dimensions()
+
         # Create virtual helices
         self.create_virtual_helices()
 
@@ -1707,6 +1705,38 @@ class Simulation:
 
         # Scaling factors
         self.expansion_factor        = 1.0
+
+
+    def read_distances(self):
+        '''
+        Read distances for the bonds
+        '''
+        # Initialize bond sdistances
+        self.bond_distances = {}
+
+        for bond in self.system.bonds:
+            particle_id_a = bond.a
+            particle_id_b = bond.b
+            bond_type     = bond.type
+
+            # Initialize the distance list for the bond type if necessary
+            if bond_type not in self.bond_distances:
+                self.bond_distances[bond_type] = {}
+
+            # Get particle positions and measure the distance
+            particle_pos_a = self.system.particles[particle_id_a].position
+            particle_pos_b = self.system.particles[particle_id_b].position
+
+            distance_a_b = vectortools.eular_distance(particle_pos_a, particle_pos_b)
+
+            #Add distance to list
+            self.bond_distances[bond_type][(particle_id_a,particle_id_b)] = distance_a_b
+
+    def make_init_gsd(self,init_filename):
+        '''
+        Make init gsd file
+        '''
+        dump.gsd(init_filename, period=None, overwrite=True, truncate=True, group=group.all())
 
     def set_restart_gsd(self, gsd_file):
         '''
@@ -1893,21 +1923,42 @@ class RigidBodySimulation(Simulation):
         # Initialize the parent simulation class
         super().__init__()
 
-    def init_from_gsd(self, gsd_file):
+    def estimate_spherical_proj_params(self):
+        '''
+        Estimate spherical projection parameters for rigid body simulation
+        '''
+
+        # Get the maximum sides for the rigid bodies
+        max_rigid_body_dimensions = max([rigid_body.Lmax for rigid_body in self.origami.rigid_bodies])
+
+        # Determine maximum radius and maximum vertices 
+        maximum_radius, maximum_vertices = vectortools.overestimate_sphere_radius(len(self.rigid_bodies), max_rigid_body_dimensions)
+
+        # Determine nn-distance for the fiven sphere radius
+        nn_distance = vectortools.nn_dist_on_sphere(maximum_radius, len(self.rigid_bodies))
+
+        # Assign the values to class parameters
+        self.sphere_maximum_radius = maximum_radius
+        self.sphere_nn_distance    = nn_distance
+
+    def get_min_max_interbody_distances(self):
+        '''
+        Get min and max interbody distances
+        '''
+        distance_list = [ self.bond_distances['interbody'][key] for key in self.bond_distances['interbody'] ]
+        self.min_interbody_distance = min(distance_list)
+        self.max_interbody_distance = max(distance_list)
+
+    def init_from_gsd(self, init_file, restart_file):
         '''
         Init from gsd file
         '''
 
         # Init system from gsd
-        self.system = init.read_gsd(filename=gsd_file, restart=self.restart_filename)
-
-        # Determine update gsd file
-        update_gsd_file = gsd_file
-        if os.path.isfile(self.restart_filename):
-            update_gsd_file = self.restart_filename
+        self.system = init.read_gsd(filename=gsd_file, restart=restart_file)
 
         # Update particle positions
-        self.origami.update_from_RB_simulation(update_gsd_file)
+        self.origami.update_from_RB_simulation(restart_file)
 
         # Reinitialize rigid body centers and particle positions
         self.origami.prepare_RB_rigid_body_centers()
@@ -1949,7 +2000,7 @@ class RigidBodySimulation(Simulation):
                                                            Ly=math.ceil(self.expansion_factor*self.Ly),
                                                            Lz=math.ceil(self.expansion_factor*self.Lz)),
                                            particle_types=self.particle_types,
-                                           bond_types=['interbody', 'p-b', 'dummy-rb'],
+                                           bond_types=['interbody', 'dummy-rb', 'p-b'],
                                            pair_types=['rb-rb'],
                                            angle_types=[],
                                            dihedral_types=[]
@@ -2262,11 +2313,13 @@ def main():
     root, ext       = os.path.splitext(tail)
 
     # Simulation output files
+    RB_init_filename     = output_directory+'/'+root+'_RB_init.gsd'
     RB_restart_filename  = output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = output_directory+'/'+root+'_RB.gsd'
 
-    # CG3B_restart_filename = output_directory+'/'+root+'_CG3B_restart.gsd'
-    CG3B_output_filename  = output_directory+'/'+root+'_CG3B.gsd'
+    CG3B_init_filename     = output_directory+'/'+root+'_CG3B_init.gsd'
+    CG3B_restart_filename  = output_directory+'/'+root+'_CG3B_restart.gsd'
+    CG3B_output_filename   = output_directory+'/'+root+'_CG3B.gsd'
 
     # Initialize cadnano
     app = cadnano.app()
@@ -2305,23 +2358,27 @@ def main():
     RB_simulation.initialize_relax_md(gpu_id)
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
+    RB_simulation.estimate_spherical_proj_params()
 
     # Check if the restart or init file exists
-    if os.path.isfile(init_gsd_file) or os.path.isfile(RB_output_filename):
-        RB_simulation.init_from_gsd(init_gsd_file)
+    if  os.path.isfile(init_gsd_file) and os.path.isfile(RB_restart_filename):
+        RB_simulation.init_from_gsd(init_gsd_file and RB_restart_filename)
     else:
         RB_simulation.make_snapshot()
         RB_simulation.initialize_particles()
+        RB_simulation.make_init_gsd(RB_init_filename)
 
     RB_simulation.create_rigid_bodies()
     RB_simulation.create_harmonic_bonds()
     RB_simulation.create_dummy_bonds()
     RB_simulation.create_special_bonds()
-    RB_simulation.create_wall(radius=80)
+    RB_simulation.create_wall(radius=60)
+    RB_simulation.read_distances()
+    RB_simulation.get_min_max_interbody_distances()
 
     # Step1. Start the RB simulation : Expand the system
     RB_simulation.set_harmonic_bonds(spring_constant=100.0)
-    RB_simulation.set_dummy_bonds(spring_constant=100.0, r0_constant=75)
+    RB_simulation.set_dummy_bonds(spring_constant=100.0, r0_constant=103)
     RB_simulation.set_special_bonds(sigma=53, epsilon=0.1)
     RB_simulation.set_wall_potential(epsilon=1.0, sigma=3.0)
     RB_simulation.set_particle_diameter()

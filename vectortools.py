@@ -2,7 +2,7 @@ import numpy as np
 import math
 
 
-def over_estimate_sphere_radius(num_edges, edge_length):
+def overestimate_sphere_radius(num_edges, edge_length):
     '''
     Over estimation of a sphere radius from nn-distance
     '''
