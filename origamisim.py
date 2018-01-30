@@ -2668,7 +2668,7 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl       = md.nlist.tree()
+        self.nl       = md.nlist.cell()
 
         # Save sigma value
         self.lj_sigma = sigma
@@ -2687,7 +2687,7 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl_lj = md.nlist.tree()
+        self.nl_lj = md.nlist.stencil()
 
         # Save sigma value
         self.lj_sigma = {'p-p': 1.0, 'b-b': 3.00, 'p-b': 1.0}
