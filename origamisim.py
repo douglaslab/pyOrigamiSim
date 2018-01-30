@@ -2237,6 +2237,9 @@ class RigidBodySimulation(Simulation):
 
         self.update_box_dimensions(2.0*new_Lmax, 2.0*new_Lmax, 2.0*new_Lmax)
 
+        # Create wall group
+        self.create_wall_group()
+
         # Add cube wall
         self.add_cube_wall(0.7*new_Lmax, 0.7*new_Lmax, 0.7*new_Lmax)
 
@@ -2246,6 +2249,10 @@ class RigidBodySimulation(Simulation):
 
         # Turn lj potentials on
         self.set_lj_potentials()
+
+        # Set nvt and langevin settings
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.set_langevin_simulation_settings(time_step=0.0001)
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
@@ -2612,7 +2619,6 @@ class CG3BodySimulation(Simulation):
         '''
         Protocol that facilititates quick observation of bending
         '''
-
         for i in range(num_steps):
             # 1. Disable harmonic dihedrals
             self.disable_harmonic_dihedrals()
@@ -2634,6 +2640,9 @@ class CG3BodySimulation(Simulation):
             self.set_nvt_simulation_settings(time_step=0.0001)
 
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+
+        # Finally go for a longer run
+        self.folding_protocol_run_upto(nvt_steps=None, langevin_steps=10*simulation_steps)
 
     def initialize_particles(self):
         '''
