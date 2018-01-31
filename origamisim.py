@@ -2642,7 +2642,7 @@ class CG3BodySimulation(Simulation):
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
         # Finally go for a longer run
-        self.folding_protocol_run_upto(nvt_steps=None, langevin_steps=10*simulation_steps)
+        self.folding_protocol_run_upto(nvt_steps=None, langevin_steps=20*simulation_steps)
 
     def initialize_particles(self):
         '''
