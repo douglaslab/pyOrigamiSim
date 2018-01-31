@@ -1467,10 +1467,12 @@ class Origami:
                 forward_nucleotide = nucleotide_group.nucleotides[+1]
                 reverse_nucleotide = nucleotide_group.nucleotides[-1]
 
-                # Get the particle ids
-                forward_phosphate_id = forward_nucleotide.CG3B_sim_particle_ids["phosphate"]
-                reverse_phosphate_id = reverse_nucleotide.CG3B_sim_particle_ids["phosphate"]
-                base_id = forward_nucleotide.CG3B_sim_particle_ids["base"]
+                # Check if both nucleotides exist
+                if forward_nucleotide and reverse_nucleotide:
+                    # Get the particle ids
+                    forward_phosphate_id = forward_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    reverse_phosphate_id = reverse_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    base_id = forward_nucleotide.CG3B_sim_particle_ids["base"]
 
                 # Add the phosphate bond to dictionary
                 self.CG3B_simulation.harmonic_angles[(forward_phosphate_id,
