@@ -2910,22 +2910,22 @@ class CG3BodySimulation(Simulation):
         for i in range(num_steps):
             # 1. Disable harmonic dihedrals
             self.disable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
             # 2. Enable harmonic dihedrals without crossover particles
             self.enable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings_no_crossover(time_step=0.0001)
-            self.set_nvt_simulation_settings_no_crossover(time_step=0.0001)
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
+            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
 
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
             # 3.Run with harmonic dihedrals including crossover particles
             self.enable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
@@ -3092,28 +3092,34 @@ class CG3BodySimulation(Simulation):
         '''
         self.dtable.enable()
 
-    def set_nvt_simulation_settings_no_crossover(self, time_step=0.0001, kT=1.0):
+    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
         self.nvt = md.integrate.mode_standard(dt=time_step, aniso=True)
 
-        # Crossover group
-        self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
+        if include_crossover:
+            self.final_group = group.all()
+        else:
+            # Crossover group
+            self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
 
-        # Get the non-rigid particle group
-        self.nocross_group  = group.difference('nocross', a=group.all(), b=self.cross_group)
+            # Get the non-rigid particle group
+            self.final_group  = group.difference('nocross', a=group.all(), b=self.cross_group)
 
-        self.nvt = md.integrate.nvt(group=self.nocross_group, kT=kT, tau=1.0)
+        self.nvt = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
         self.nvt.disable()
 
-    def set_langevin_simulation_settings_no_crossover(self, time_step=0.0001, kT=1.0, rand_seed=42):
+    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
         self.langevin = md.integrate.mode_standard(dt=time_step, aniso=True)
 
-        # Crossover group
-        self.cross_group  = group.tag_list(name='cross', tags=self.crossover_particles)
+        if include_crossover:
+            self.final_group=group.all()
+        else:
+            # Crossover group
+            self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
 
-        # Get the non-rigid particle group
-        self.nocross_group = group.difference('nocross', a=group.all(), b=self.cross_group)
+            # Get the non-rigid particle group
+            self.final_group = group.difference('nocross', a=group.all(), b=self.cross_group)
 
-        self.langevin = md.integrate.langevin(group=self.nocross_group, kT=kT, seed=rand_seed)
+        self.langevin = md.integrate.langevin(group=self.final_group, kT=kT, seed=rand_seed)
         self.langevin.disable()
 
 
@@ -3271,7 +3277,7 @@ def main():
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
             RB_simulation.multi_body_protocol(box_scale=lj_box_scale)
         else:
-            RB_simulation.single_body_protocol()
+            RB_simulation.single_body_protocol(box_scale=lj_box_scale)
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
