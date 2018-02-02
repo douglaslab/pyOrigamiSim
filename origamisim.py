@@ -2411,6 +2411,39 @@ class RigidBodySimulation(Simulation):
         # Initialize the parent simulation class
         super().__init__()
 
+        # Keep the default simulation parameters
+        self.sim_params = {'interbody': {'k': 100, 'r0': 0.745},
+                           'p-b': {'k': 1000, 'r0': 0.745},
+
+                           'rb-rb-harmonic': {'k': 100, 'r0': 50},
+                           'rb-rb-pair': {'k': 100, 'r0': 50},
+                           'dummy-rb': {'k': 100, 'r0': 50},
+
+                           'lj-b-b': {'k': 1.0, 'r0': 1.0},
+                           'lj-p-p': {'k': 1.0, 'r0': 1.0},
+                           'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+
+    def read_sim_parameters(self, parameters):
+        '''
+        Set potential parameters
+        '''
+
+        for key in parameters:
+            if key in self.sim_params:
+                self.sim_params[key]['k'] = self.parameters['k']
+                self.sim_params[key]['r0'] = self.parameters['r0']
+
+    def update_sim_parameters(self, parameters):
+        '''
+        Update sim parameters from parameters dictionary
+        '''
+
+        # Read the parameters into dictionary
+        self.read_sim_parameters(parameters)
+
+        # Update the all simulation parameters
+        self.params_to_harmonic_bonds()
+
     def single_body_protocol(self, box_scale=2.0, simulation_steps=1e6):
         '''
         Simple single body protocol
@@ -2449,9 +2482,10 @@ class RigidBodySimulation(Simulation):
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
-        self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=simulation_steps)
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-    def multi_body_protocol(self, num_steps=10, bond_tolerance=10.0, simulation_steps=1e5, box_scale=2.0):
+    def multi_body_protocol(self, box_scale=2.0, num_steps=10, bond_tolerance=10.0,
+                            simulation_steps=1e5, final_steps=1e6):
         '''
         Folding inside sphere protocol
         '''
@@ -2501,7 +2535,7 @@ class RigidBodySimulation(Simulation):
             self.update_harmonic_bonds(soft_spring_constant=100.0)
             self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.optim_radius_list[i+1])
             self.update_special_pair_bonds(sigma=self.optim_nn_distance_list[i+1], epsilon=100.0)
-            self.folding_protocol_run_upto(nvt_steps=None, langevin_steps=simulation_steps)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
             self.set_sphere_wall(radius=1.2*self.optim_radius_list[i+1])
 
         # Delete sphere wall
@@ -2511,7 +2545,6 @@ class RigidBodySimulation(Simulation):
         self.disable_special_pair_bonds()
 
         # Turn off dummy bonds
-        self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
         self.set_dummy_bonds(spring_constant=0.0)
 
         # Center particles
@@ -2526,6 +2559,9 @@ class RigidBodySimulation(Simulation):
         # Add cube wall
         self.add_cube_wall(0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax)
 
+        # Update harmonic spring potentials
+        self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
+
         # Turn lj potentials on
         self.set_lj_potentials(epsilon=0.1)
 
@@ -2535,11 +2571,12 @@ class RigidBodySimulation(Simulation):
         # Do a final run
         self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=simulation_steps)
 
-        # Turn lj potentials on
-        self.update_lj_potentials(epsilon=1.0)
+        # Update potential parameters from dictionary
+        self.params_to_lj_potentials()
+        self.params_to_harmonic_bonds()
 
         # Do a final run
-        self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=simulation_steps)
+        self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
 
     def estimate_spherical_proj_params(self):
         '''
@@ -2702,6 +2739,15 @@ class RigidBodySimulation(Simulation):
         self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.745)
         self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.125)
 
+    def params_to_harmonic_bonds(self):
+        '''
+        Update harmonic bond parameters from the sim params dictionary
+        '''
+        self.harmonic_bond.bond_coeff.set('interbody', k=self.sim_params['interbody']['k'],
+                                          r0=self.sim_params['interbody']['r0'])
+        self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
+                                          r0=self.sim_params['p-b']['r0'])
+
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Update harmonic bonds
@@ -2718,21 +2764,32 @@ class RigidBodySimulation(Simulation):
         self.nl_lj = md.nlist.cell()
 
         # Save sigma value
-        self.lj_sigma = sigma
+        self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
+                           'b-b': self.sim_params['lj-b-b']['r0'],
+                           'p-b': self.sim_params['lj-p-b']['r0']}
+
+        self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
+                           'b-b': self.sim_params['lj-b-b']['k'],
+                           'p-b': self.sim_params['lj-p-b']['k']}
+
+        # Maximum sigma value in the system
+        max_sigma = max(self.lj_sigma.values())
 
         # Prepare LJ potential
-        self.lj_potential = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl_lj)
+        self.lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
         self.lj_potential.set_params(mode='shift')
 
         # Make other interactions off
         self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                         epsilon=0.0, sigma=sigma, r_cut=0)
+                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
 
         self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
+                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
 
         self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
+                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
 
     def update_lj_potentials(self, sigma=1.0, epsilon=1.0):
         '''
@@ -2744,6 +2801,28 @@ class RigidBodySimulation(Simulation):
 
         self.lj_potential.pair_coeff.set('base', 'phosphate',
                                          epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+
+    def params_to_lj_potentials(self):
+        '''
+        Update LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        '''
+
+        # Save sigma value
+        self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
+                           'b-b': self.sim_params['lj-b-b']['r0'],
+                           'p-b': self.sim_params['lj-p-b']['r0']}
+
+        self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
+                           'b-b': self.sim_params['lj-b-b']['k'],
+                           'p-b': self.sim_params['lj-p-b']['k']}
+
+        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
+                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
+                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
+
+        self.lj_potential.pair_coeff.set('base', 'phosphate',
+                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
+                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
 
     def set_gauss_potentials(self, sigma=1.0, epsilon=1.0):
 
@@ -2841,7 +2920,6 @@ class CG3BodySimulation(Simulation):
         '''
         Set potential parameters
         '''
-
         for key in parameters:
             if key in self.sim_params:
                 self.sim_params[key]['k'] = self.parameters['k']
@@ -2902,7 +2980,7 @@ class CG3BodySimulation(Simulation):
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-    def multi_step_protocol(self, num_steps=5, simulation_steps=1e6):
+    def multi_step_protocol(self, num_steps=5, simulation_steps=1e6, final_steps=1e7):
         '''
         Protocol that facilititates quick observation of bending
         '''
@@ -2929,7 +3007,7 @@ class CG3BodySimulation(Simulation):
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
         # Finally go for a longer run
-        self.folding_protocol_run_upto(nvt_steps=None, langevin_steps=20*simulation_steps)
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
 
     def initialize_particles(self):
         '''
@@ -3179,7 +3257,7 @@ def main():
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=5)
+                        help="Number of iterations for the CG3B multistep protocol", default=10)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
@@ -3198,8 +3276,16 @@ def main():
     init_gsd_file        = args.gsd
 
     rb_protocol          = args.rb
-    cg_protocol          = args.cg
+    rb_nitr              = args.rbnitr
+    rb_nsteps            = args.rbnsteps
+    rb_fsteps            = args.rbfsteps
+    rb_interbody_cutoff  = args.rbcutoff
+    rb_sim_parameters    = parse_sim_parameters(args.rbparams)
 
+    cg3b_protocol        = args.cg
+    cg3b_nitr            = args.cgnitr
+    cg3b_nsteps          = args.cgnsteps
+    cg3b_fsteps          = args.cgfsteps
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
 
     # Check if input file exists
@@ -3266,6 +3352,7 @@ def main():
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.estimate_spherical_proj_params()
+    RB_simulation.read_sim_parameters(rb_sim_parameters)
 
     # RB simulation part
     if not os.path.isfile(RB_final_filename):
@@ -3296,9 +3383,11 @@ def main():
 
         ## Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
-            RB_simulation.multi_body_protocol(box_scale=lj_box_scale)
+            RB_simulation.multi_body_protocol(box_scale=lj_box_scale, num_steps=rb_nitr,
+                                              bond_tolerance=rb_interbody_cutoff,
+                                              simulation_steps=rb_nsteps, final_steps=rb_fsteps)
         else:
-            RB_simulation.single_body_protocol(box_scale=lj_box_scale)
+            RB_simulation.single_body_protocol(box_scale=lj_box_scale, simulation_steps=rb_fsteps)
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
@@ -3347,10 +3436,10 @@ def main():
     CG3B_simulation.update_sim_parameters(cg3b_sim_parameters)
 
     # Apply the coarse-grained protocol
-    if cg_protocol == 'multi':
-        CG3B_simulation.multi_step_protocol()
+    if cg3b_protocol == 'multi':
+        CG3B_simulation.multi_step_protocol(num_steps=cg3b_nitr, simulation_steps=cg3b_nsteps, final_steps=cg3b_fsteps)
     else:
-        CG3B_simulation.single_step_protocol()
+        CG3B_simulation.single_step_protocol(simulation_steps=cg3b_fsteps)
 
 
 if __name__ == "__main__":
