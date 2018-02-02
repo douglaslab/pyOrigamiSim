@@ -1718,7 +1718,7 @@ class Connection:
 
         # Measure the distance between two nucleotides
         self.distance  = origamisimtools.eular_distance(self.current_nucleotide.coordinates['phosphate'],
-                                                    self.next_nucleotide.coordinates['phosphate'])
+                                                        self.next_nucleotide.coordinates['phosphate'])
 
         if abs_vh_diff  == 0 and abs_idx_diff <= 1 and abs_direction_diff == 0:
             self.code = 1
@@ -2070,7 +2070,7 @@ class Simulation:
         '''
         Set particle diameter
         '''
-                # Fix diameters for visualization
+        # Fix diameters for visualization
         for i in range(0, len(self.system.particles)):
             self.system.particles[i].diameter = 0.8
 
@@ -2821,8 +2821,8 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000,'r0': 0.745 },
-                           'p-p-cross': {'k': 1000,'r0': 0.745 },
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},
+                           'p-p-cross': {'k': 1000, 'r0': 0.745},
                            'p-p-soft': {'k': 1000, 'r0': 0.745},
                            'p-b': {'k': 1000, 'r0': 1.125},
                            'b-b': {'k': 1000, 'r0': 0.34},
@@ -2835,8 +2835,7 @@ class CG3BodySimulation(Simulation):
 
                            'lj-helix': {'k': 1.0, 'r0': 3.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
-                           'lj-p-b': {'k': 1.0, 'r0': 1.0}
-                            }
+                           'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
     def read_sim_parameters(self, parameters):
         '''
@@ -2893,7 +2892,7 @@ class CG3BodySimulation(Simulation):
                                            dihedral_types=['backbone-dihedral']
                                            )
 
-    def simple_protocol(self, simulation_steps=1e6):
+    def single_step_protocol(self, simulation_steps=1e6):
         '''
         Simple folding protocol
         '''
@@ -2903,7 +2902,7 @@ class CG3BodySimulation(Simulation):
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-    def bending_protocol(self, num_steps=5, simulation_steps=1e6):
+    def multi_step_protocol(self, num_steps=5, simulation_steps=1e6):
         '''
         Protocol that facilititates quick observation of bending
         '''
@@ -2962,7 +2961,7 @@ class CG3BodySimulation(Simulation):
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
                            'b-b': self.sim_params['lj-helix']['r0'],
                            'p-b': self.sim_params['lj-p-b']['r0']}
-        
+
         self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
                            'b-b': self.sim_params['lj-helix']['k'],
                            'p-b': self.sim_params['lj-p-b']['k']}
@@ -2976,7 +2975,7 @@ class CG3BodySimulation(Simulation):
 
         # Make all interactions off
         self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                    epsilon=0.0, sigma=max_sigma, r_cut=0)
+                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
 
         # 1. Set inter-rigid body lj parameters
         for type_a, type_b in self.lj_map['p-p']:
@@ -3013,7 +3012,7 @@ class CG3BodySimulation(Simulation):
         '''
         self.harmonic_bond.bond_coeff.set('p-p-rigid', k=self.sim_params['p-p-rigid']['k'],
                                           r0=self.sim_params['p-p-rigid']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=self.sim_params['p-p-cross']['k'], 
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=self.sim_params['p-p-cross']['k'],
                                           r0=self.sim_params['p-p-cross']['r0'])
         self.harmonic_bond.bond_coeff.set('p-p-soft', k=self.sim_params['p-p-soft']['k'],
                                           r0=self.sim_params['p-p-soft']['r0'])
@@ -3079,7 +3078,6 @@ class CG3BodySimulation(Simulation):
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
 
-
     def disable_harmonic_dihedrals(self):
         '''
         Disable harmonic dihedrals
@@ -3111,7 +3109,7 @@ class CG3BodySimulation(Simulation):
         self.langevin = md.integrate.mode_standard(dt=time_step, aniso=True)
 
         if include_crossover:
-            self.final_group=group.all()
+            self.final_group = group.all()
         else:
             # Crossover group
             self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
@@ -3150,35 +3148,58 @@ def parse_sim_parameters(parameter_input):
 
     return parameter_dict
 
+
 def main():
 
     parser = argparse.ArgumentParser()
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory",       default='.')
+
     parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=10)
     parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.2)
+
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
     parser.add_argument("-gsd", "--gsd",      type=str,   help="Initialization gsd file", default="init.gsd")
+
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
                         help="Rigidbody simulation protocol")
+    parser.add_argument("-rbparams", "--rbparams", type=str,
+                        help="Potential parameters for rigid body simulation", default='')
+    parser.add_argument("-rbcutoff", "--rbcutoff", type=float,
+                        help="RB interbody distance cutoff value to end the multistep iteration", default=10.0)
+    parser.add_argument("-rbnitr", "--rbnitr", type=int,
+                        help="Number of iterations for the RB multistep protocol", default=10)
+    parser.add_argument("-rbnsteps", "--rbnsteps", type=int,
+                        help="Number of steps for each iteration of RB multistep protocol", default=1e5)
+    parser.add_argument("-rbfsteps", "--rbfsteps", type=int,
+                        help="Final number of steps for the RB multistep protocol", default=1e5)
 
-    parser.add_argument("-b", "--bend",      action='store_true',
-                        help="Apply the bending protocol for coarse-grained simulation", default=False)
-
-    parser.add_argument("-cgparams", "--cgparams",type=str,
+    parser.add_argument("-cg",  "--cg",       type=str, choices=['multi', 'single'], default='multi',
+                        help="Coarse grain simulation protocol")
+    parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
+    parser.add_argument("-cgnitr", "--cgnitr", type=int,
+                        help="Number of iterations for the CG3B multistep protocol", default=5)
+    parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
+    parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
+                        help="Final number of steps for the CG3B multistep protocol", default=1e7)
 
     args = parser.parse_args()
 
     # Assign the parameters
     input_filename       = args.input
     output_directory     = args.output
+
     box_scale            = args.boxscale
+    lj_box_scale         = args.ljscale
+
     gpu_id               = args.gpu
     init_gsd_file        = args.gsd
-    bend_origami         = args.bend
+
     rb_protocol          = args.rb
-    lj_box_scale         = args.ljscale
+    cg_protocol          = args.cg
+
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
 
     # Check if input file exists
@@ -3326,10 +3347,10 @@ def main():
     CG3B_simulation.update_sim_parameters(cg3b_sim_parameters)
 
     # Apply the coarse-grained protocol
-    if bend_origami:
-        CG3B_simulation.bending_protocol()
+    if cg_protocol == 'multi':
+        CG3B_simulation.multi_step_protocol()
     else:
-        CG3B_simulation.simple_protocol()
+        CG3B_simulation.single_step_protocol()
 
 
 if __name__ == "__main__":
