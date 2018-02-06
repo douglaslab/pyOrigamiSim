@@ -72,19 +72,26 @@ class Origami:
         self.num_groups_per_set           = 7
         self.radius_per_set               = 1.0
 
+    def reset_nucleotide_groups(self):
+        '''
+        Reser nucleotide groups
+        '''
+        for nucleotide_group in self.nucleotide_group_list:
+            nucleotide_group.visited = False
+
     def sort_rigid_soft_bodies(self):
         '''
         Sort rigid and soft bodies
         '''
-        self.rigid_bodies.sort(key=lambda body: tuple(body.center_mass))
-        self.soft_bodies.sort(key=lambda body: tuple(body.center_mass))
+         # Sort nucleotide groups within bodies
+        for body in self.rigid_bodies+self.soft_bodies:
+            body.sort_nucleotide_groups()
+
+        self.rigid_bodies.sort(key=lambda body: tuple(body.nucleotide_groups[0].key))
+        self.soft_bodies.sort(key=lambda body: tuple(body.nucleotide_groups[0].key))
 
         # Combine the two groups to get all bodies
         self.all_bodies = self.rigid_bodies+self.soft_bodies
-
-        # Sort nucleotide groups within bodies
-        for body in self.rigid_bodies+self.soft_bodies:
-            body.sort_nucleotide_groups()
 
     def center_origami(self):
         '''
@@ -241,6 +248,9 @@ class Origami:
         self.rigid_bodies = []
         self.ssDNA_bodies = []
 
+        # Reset the visit status of nucleotide groups
+        self.reset_nucleotide_groups()
+
         # Go through each nucleotide group to distinguish between
         for nucleotide_group in valid_nucleotide_group_list:
 
@@ -254,9 +264,7 @@ class Origami:
             # Create the body and assign the rigid body number
             new_rigid_body = RigidBody()
             new_rigid_body.nucleotide_groups = visited_group_list
-            new_rigid_body.rigid_body_num    = self.num_rigid_bodies
-            new_rigid_body.assign_rigid_body_to_nucleotide_groups()
-            new_rigid_body.type = 'ssDNA'
+            new_rigid_body.rigid_body_num = -1
 
             # Assign origami to rigid body
             new_rigid_body.origami = self
@@ -270,10 +278,20 @@ class Origami:
                 # Add rigid body to the list
                 self.rigid_bodies.append(new_rigid_body)
 
+                # Assign rigid body number
+                new_rigid_body.rigid_body_num = self.num_rigid_bodies
+
                 # Update rigid body number
                 self.num_rigid_bodies += 1
             else:
+                # Assign body type
+                new_rigid_body.type = 'ssDNA'
+
+                # Add rigid body to ssDNA list
                 self.ssDNA_bodies.append(new_rigid_body)
+
+            # Assign nucleotide groups to rigid body
+            new_rigid_body.assign_rigid_body_to_nucleotide_groups()
 
     def initialize_rigid_bodies(self):
         '''
@@ -291,8 +309,7 @@ class Origami:
         self.num_soft_bodies = 0
 
         # 1. Reset nucleotide groups visit label
-        for nucleotide_group in valid_nucleotide_group_list:
-            nucleotide_group.visited = False
+        self.reset_nucleotide_groups()
 
         # 2. Determine if the soft bodies are on a loop within a rigid body
         for ssDNA_body in self.ssDNA_bodies:
@@ -373,7 +390,7 @@ class Origami:
                 # Make the nucleotide group visited
                 current_nucleotide.nucleotide_group.visited = True
 
-                # Get reverse connection
+                # Get forward connection
                 forward_connection = current_nucleotide.forward_connection
 
                 # Update current nucleotide
@@ -809,11 +826,8 @@ class Origami:
         '''
         self.oligos = list(self.part.oligos())
 
-        # In place sort based on vh and idx5p
-        self.oligos.sort(key=lambda x: (x.strand5p().idNum(), x.strand5p().idx5Prime()))
-
-        # In place sort based on length
-        self.oligos.sort(key=lambda x: x.length(), reverse=True)
+        # In place sort based on vh and idx5p and oligo direction
+        self.oligos.sort(key=lambda x: (x.strand5p().idNum(), x.strand5p().idx5Prime(), int(x.strand5p().isForward())))
 
         return self.oligos
 
@@ -1132,87 +1146,7 @@ class Origami:
                 # Add special pair to list
                 self.RB_simulation.special_pair_bonds[(rigid_id_current, rigid_id_other)] = "rb-rb-pair"
 
-    def prepare_CG3B_particles(self):
-        '''
-        Prepare CG3B particles
-        '''
-
-        # Rigid body simulation
-        self.CG3B_simulation = CG3BodySimulation()
-
-        # Make rigid body simulation map
-        self.CG3B_simulation.map2origami = {}
-
-        # Initialize particle id
-        particle_id = 0
-
-        # Initialize particle and rigid body types
-        self.CG3B_simulation.particle_types   = ['phosphate', 'base']
-
-        # Initialize particle positions, moment inertia and type ids
-        self.CG3B_simulation.particle_positions      = []
-        self.CG3B_simulation.particle_moment_inertia = []
-        self.CG3B_simulation.particle_type_ids       = []
-        self.CG3B_simulation.particle_charges        = []
-
-        # Initialize number of particles
-        self.CG3B_simulation.num_particles = 0
-
-        # Iterate over every rigid body
-        for body in self.rigid_bodies+self.soft_bodies:
-
-            # Iterate over each nucleotide group in rigid body
-            for nucleotide_group in body.nucleotide_groups:
-
-                # Base nucleotide list
-                base_nucleotide_list = []
-
-                for direction in [-1, +1]:
-
-                    # Check if the nucleotide exists
-                    if nucleotide_group.nucleotides[direction]:
-
-                        # Get nucleotide
-                        nucleotide = nucleotide_group.nucleotides[direction]
-
-                        # Update particle ids for nucleotide group
-                        nucleotide.CG3B_sim_particle_ids["phosphate"] = particle_id
-
-                        # Add particle type and position to list
-                        self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["phosphate"])
-                        self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
-                        self.CG3B_simulation.particle_type_ids.append(0)
-                        self.CG3B_simulation.particle_charges.append(-1)
-
-                        # Update the map
-                        self.CG3B_simulation.map2origami[particle_id] = [nucleotide]
-
-                        # Update base list
-                        base_nucleotide_list.append(nucleotide)
-
-                        # Update particle id
-                        particle_id += 1
-
-                # Add the base particle type and positions to the list
-                self.CG3B_simulation.particle_positions.append(nucleotide.coordinates["base"])
-                self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
-                self.CG3B_simulation.particle_type_ids.append(1)
-                self.CG3B_simulation.particle_charges.append(0)
-
-                # Update nucleotide base particle ids
-                for nucleotide in base_nucleotide_list:
-                    nucleotide.CG3B_sim_particle_ids["base"] = particle_id
-
-                # Update the map
-                self.CG3B_simulation.map2origami[particle_id] = base_nucleotide_list
-
-                # Update particle id
-                particle_id += 1
-
-        # Assign num particles
-        self.CG3B_simulation.num_particles = particle_id
-
-    def prepare_CG3B_rigid_body_lj_map(self):
+    def prepare_CG3B_lj_map(self):
         '''
         Prepare CG3B rigid body lj map
         '''
@@ -1259,7 +1193,7 @@ class Origami:
         self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1', 'base.-1.-1'])
         self.CG3B_simulation.lj_map['b-b'].append(['base.-1.-1', 'base.-1.-1'])
 
-    def prepare_CG3B_rigid_body_particles(self):
+    def prepare_CG3B_particles(self):
         '''
         Prepare CG3B rigid body particles
         '''
@@ -1956,6 +1890,7 @@ class RigidBody:
         '''
         Sort nucleotide groups based on their key
         '''
+
         self.nucleotide_groups.sort(key=lambda group: group.key)
 
     def determine_dimensions(self):
@@ -3436,7 +3371,7 @@ def main():
         # Set particle diameters
         RB_simulation.set_particle_diameter()
 
-        ## Apply folding protocol
+        # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
             RB_simulation.multi_body_protocol(box_scale=lj_box_scale, num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
@@ -3456,8 +3391,8 @@ def main():
     new_origami.determine_box_dimensions()
 
     # Prepare for CG3B simulation
-    new_origami.prepare_CG3B_rigid_body_particles()
-    new_origami.prepare_CG3B_rigid_body_lj_map()
+    new_origami.prepare_CG3B_particles()
+    new_origami.prepare_CG3B_lj_map()
     new_origami.prepare_CG3B_harmonic_bonds()
     new_origami.prepare_CG3B_harmonic_angles()
     new_origami.prepare_CG3B_harmonic_dihedrals()
