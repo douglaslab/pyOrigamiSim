@@ -313,8 +313,17 @@ class Origami:
             # Add group to stack
             group_stack.append(nucleotide.nucleotide_group)
 
+            # Make the current group visited
+            nucleotide.nucleotide_group.visited = True
+
+            # Get the reverse connection
+            reverse_connection = nucleotide.reverse_connection
+
             # Get the current nucleotide
-            current_nucleotide = nucleotide.prev_nucleotide
+            if reverse_connection:
+                current_nucleotide = reverse_connection.next_nucleotide
+            else:
+                current_nucleotide = nucleotide.prev_nucleotide
 
             # Termini rigid body
             rigid_body_5p = None
@@ -322,6 +331,7 @@ class Origami:
 
             # Move in reverse direction
             while(current_nucleotide and current_nucleotide.nucleotide_group and
+                  not current_nucleotide.nucleotide_group.visited and
                   current_nucleotide.nucleotide_group.type == 'ssDNA'):
 
                 # Add current nucleotide group list
@@ -330,26 +340,47 @@ class Origami:
                 # Make the nucleotide group visited
                 current_nucleotide.nucleotide_group.visited = True
 
+                # Get reverse connection
+                reverse_connection = current_nucleotide.reverse_connection
+
                 # Update current nucleotide
-                current_nucleotide = current_nucleotide.prev_nucleotide
+                if reverse_connection:
+                    current_nucleotide = reverse_connection.next_nucleotide
+                else:
+                    current_nucleotide = current_nucleotide.prev_nucleotide
 
             # Get 5p rigid body
             if current_nucleotide:
                 rigid_body_5p = current_nucleotide.rigid_body
 
+            # Get forward connection
+            forward_connection = nucleotide.forward_connection
+
             # Update current nucleotide
-            current_nucleotide = nucleotide.next_nucleotide
+            if forward_connection:
+                current_nucleotide = forward_connection.next_nucleotide
+            else:
+                current_nucleotide = nucleotide.next_nucleotide
 
             # Move in forward direction
             while(current_nucleotide and current_nucleotide.nucleotide_group and
+                  not current_nucleotide.nucleotide_group.visited and
                   current_nucleotide.nucleotide_group.type == 'ssDNA'):
+                
+                # Add current nucleotide group to list
                 group_stack.append(current_nucleotide.nucleotide_group)
 
                 # Make the nucleotide group visited
                 current_nucleotide.nucleotide_group.visited = True
 
+                # Get reverse connection
+                forward_connection = current_nucleotide.forward_connection
+
                 # Update current nucleotide
-                current_nucleotide = current_nucleotide.next_nucleotide
+                if forward_connection:
+                    current_nucleotide = forward_connection.next_nucleotide
+                else:
+                    current_nucleotide = current_nucleotide.next_nucleotide
 
             # Get 3p rigid body
             if current_nucleotide:
@@ -357,7 +388,7 @@ class Origami:
 
             # This is a loop, add nucleotide groups to list
             if((rigid_body_5p and rigid_body_3p and rigid_body_5p == rigid_body_3p) or
-               (rigid_body_5p is None or rigid_body_3p is None)):
+               (rigid_body_5p is None and rigid_body_3p) or (rigid_body_5p and rigid_body_3p is None)):
 
                 # Get the rigid body and add new groups to list
                 rigid_body = rigid_body_5p or rigid_body_3p
@@ -688,6 +719,15 @@ class Origami:
         Create nucleotide group connections
         '''
         for previous_nucleotide in self.null_nucleotides_list:
+            # Get current oligo
+            current_oligo = previous_nucleotide.next_nucleotide.oligo
+
+            # Get the oligo state circular/broken
+            circular_oligo = current_oligo.isCircular()
+
+            # Get the first nucleotide
+            first_nucleotide = previous_nucleotide.next_nucleotide
+
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
                 current_nucleotide           = previous_nucleotide.next_nucleotide
@@ -703,7 +743,10 @@ class Origami:
 
                 # Abort if next nucleotide doesn't exist
                 if next_nucleotide is None:
-                    continue
+                    if circular_oligo:
+                        next_nucleotide = first_nucleotide
+                    else:
+                        continue
 
                 # Next nucleotide group
                 next_nucleotide_group        = next_nucleotide.nucleotide_group
@@ -2572,7 +2615,10 @@ class RigidBodySimulation(Simulation):
         self.disable_gauss_potentials()
 
         # Turn lj potentials on
-        self.set_lj_potentials(epsilon=0.1)
+        self.set_lj_potentials()
+
+        # Keep the LJ 10% as strong for start
+        self.update_lj_potentials(epsilon=0.1)
 
         # Adjust the langevin steps for a smooth relaxation
         self.set_langevin_simulation_settings(time_step=0.00001)
