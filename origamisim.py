@@ -288,7 +288,7 @@ class Origami:
                                        if nucleotide_group.valid]
 
         self.soft_bodies = []
-        self.num_soft_bodies  = 0
+        self.num_soft_bodies = 0
 
         # 1. Reset nucleotide groups visit label
         for nucleotide_group in valid_nucleotide_group_list:
@@ -817,9 +817,6 @@ class Origami:
 
         # 1. Create central rigid body particles
         for rigid_body in self.rigid_bodies:
-
-            # Initialize rigid body
-            rigid_body.initialize()
 
             # Assign particle type and ids
             rigid_body_particle_type       = "rigidbody.%d" % (particle_id)
@@ -1478,10 +1475,10 @@ class Origami:
                     reverse_phosphate_id = reverse_nucleotide.CG3B_sim_particle_ids["phosphate"]
                     base_id = forward_nucleotide.CG3B_sim_particle_ids["base"]
 
-                # Add the phosphate bond to dictionary
-                self.CG3B_simulation.harmonic_angles[(forward_phosphate_id,
-                                                      base_id,
-                                                      reverse_phosphate_id)] = "p-b-p-angle"
+                    # Add the phosphate bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(forward_phosphate_id,
+                                                          base_id,
+                                                          reverse_phosphate_id)] = "p-b-p-angle"
 
     def update_from_RB_simulation(self, output_gsd_file):
         '''
@@ -2562,6 +2559,18 @@ class RigidBodySimulation(Simulation):
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
 
+        # Adjust the langevin steps for a smooth relaxation
+        self.set_langevin_simulation_settings(time_step=0.0001)
+
+        # Set gaussian potentials
+        self.set_gauss_potentials()
+
+        # Do a final run
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+
+        # Disable gauss potentials
+        self.disable_gauss_potentials()
+
         # Turn lj potentials on
         self.set_lj_potentials(epsilon=0.1)
 
@@ -2824,7 +2833,7 @@ class RigidBodySimulation(Simulation):
                                          epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
                                          r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
 
-    def set_gauss_potentials(self, sigma=1.0, epsilon=1.0):
+    def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
         # Set neighbor list
         self.nl_gauss    = md.nlist.cell()
@@ -2839,8 +2848,8 @@ class RigidBodySimulation(Simulation):
 
         # Make other interactions off
         self.gauss_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
-        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=1.0, sigma=sigma, r_cut=3.0*sigma)
-        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=1.0, sigma=sigma, r_cut=3.0*sigma)
+        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
 
     def disable_gauss_potentials(self):
         '''
@@ -2901,8 +2910,8 @@ class CG3BodySimulation(Simulation):
 
         # Keep the default simulation parameters
         self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},
-                           'p-p-cross': {'k': 1000, 'r0': 0.745},
-                           'p-p-soft': {'k': 1000, 'r0': 0.745},
+                           'p-p-cross': {'k': 10, 'r0': 0.745},
+                           'p-p-soft': {'k': 10, 'r0': 0.745},
                            'p-b': {'k': 1000, 'r0': 1.125},
                            'b-b': {'k': 1000, 'r0': 0.34},
 
@@ -2910,7 +2919,7 @@ class CG3BodySimulation(Simulation):
                            'p-b-p-angle': {'k': 1000, 'r0': np.pi},
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},
+                           'backbone-dihedral': {'k': 10, 'r0': 34.3*np.pi/180},
 
                            'lj-helix': {'k': 1.0, 'r0': 3.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
@@ -2980,7 +2989,7 @@ class CG3BodySimulation(Simulation):
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-    def multi_step_protocol(self, num_steps=5, simulation_steps=1e6, final_steps=1e7):
+    def multi_step_protocol(self, num_steps=5, simulation_steps=1e5, final_steps=1e7):
         '''
         Protocol that facilititates quick observation of bending
         '''
@@ -3330,10 +3339,10 @@ def main():
     new_origami.create_vh_neighbor_map()
     new_origami.cluster_nucleotide_groups()
     new_origami.assign_ssDNA_cluster_groups()
-    new_origami.initialize_rigid_bodies()
     new_origami.shift_nucleotides()
     new_origami.center_origami()
     new_origami.determine_box_dimensions()
+    new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
 
     # Prepare for Rigid-Body simulation
