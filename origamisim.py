@@ -83,7 +83,7 @@ class Origami:
         '''
         Sort rigid and soft bodies
         '''
-         # Sort nucleotide groups within bodies
+        # Sort nucleotide groups within bodies
         for body in self.rigid_bodies+self.soft_bodies:
             body.sort_nucleotide_groups()
 
@@ -302,9 +302,6 @@ class Origami:
 
     def assign_ssDNA_cluster_groups(self):
         # Initialize lists and values
-        valid_nucleotide_group_list = [nucleotide_group for nucleotide_group in self.nucleotide_group_list
-                                       if nucleotide_group.valid]
-
         self.soft_bodies = []
         self.num_soft_bodies = 0
 
