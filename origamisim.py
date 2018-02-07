@@ -3020,41 +3020,17 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-<<<<<<< HEAD
-        self.nl       = md.nlist.cell()
-=======
+
         self.nl_lj = md.nlist.stencil()
->>>>>>> dev
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
                            'b-b': self.sim_params['lj-helix']['r0'],
                            'p-b': self.sim_params['lj-p-b']['r0']}
 
-<<<<<<< HEAD
-        # Prepare LJ potential
-        lj_potential = md.pair.lj(r_cut=sigma*2.0**(1.0/6), nlist=self.nl)
-        lj_potential.set_params(mode='shift')
-
-        # Make other interactions off
-        lj_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
-        lj_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=1.0,  sigma=sigma, r_cut=sigma*2.0**(1.0/6))
-
-    def set_rigid_body_lj_potentials(self):
-        '''
-        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
-        '''
-
-        # Set neighbor list
-        self.nl_lj = md.nlist.stencil()
-
-        # Save sigma value
-        self.lj_sigma = {'p-p': 1.0, 'b-b': 3.00, 'p-b': 1.0}
-=======
         self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
                            'b-b': self.sim_params['lj-helix']['k'],
                            'p-b': self.sim_params['lj-p-b']['k']}
->>>>>>> dev
 
         # Maximum sigma value in the system
         max_sigma = max(self.lj_sigma.values())
