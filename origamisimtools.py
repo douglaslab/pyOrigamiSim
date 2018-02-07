@@ -26,6 +26,7 @@ def harmonic_dihedral(theta, kappa, theta0):
     F = -kappa*(theta-theta0)
     return (V, F)
 
+
 def nn_dist_on_sphere(radius, num_points):
     '''
     Average nearest neighbor distance over a sphere
