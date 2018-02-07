@@ -18,6 +18,14 @@ def overestimate_sphere_radius(num_edges, edge_length):
     return (maximum_radius, maximum_vertices)
 
 
+def harmonic_dihedral(theta, kappa, theta0):
+    '''
+    Harmonic dihedral
+    '''
+    V = 0.5 * kappa * (theta-theta0)**2
+    F = -kappa*(theta-theta0)
+    return (V, F)
+
 def nn_dist_on_sphere(radius, num_points):
     '''
     Average nearest neighbor distance over a sphere
