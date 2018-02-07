@@ -2891,8 +2891,8 @@ class CG3BodySimulation(Simulation):
 
         # Keep the default simulation parameters
         self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},  # Original k:1000
-                           'p-p-cross': {'k': 10, 'r0': 0.745},    # Original k:100
-                           'p-p-soft': {'k': 10, 'r0': 0.745},     # Original k:100
+                           'p-p-cross': {'k': 100, 'r0': 0.745},    # Original k:100
+                           'p-p-soft': {'k': 100, 'r0': 0.745},     # Original k:100
                            'p-b': {'k': 1000, 'r0': 1.125},
                            'b-b': {'k': 1000, 'r0': 0.34},
 
@@ -2900,9 +2900,9 @@ class CG3BodySimulation(Simulation):
                            'p-b-p-angle': {'k': 1000, 'r0': np.pi},
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 10, 'r0': 34.3*np.pi/180},
+                           'backbone-dihedral': {'k': 10, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 5.0},   # Original r0:3
+                           'lj-helix': {'k': 1.0, 'r0': 3.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
