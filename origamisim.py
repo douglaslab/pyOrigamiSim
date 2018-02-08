@@ -3423,7 +3423,7 @@ def main():
         RB_simulation.make_init_gsd(RB_final_filename)
 
         # Exit
-        # sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
+        sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
