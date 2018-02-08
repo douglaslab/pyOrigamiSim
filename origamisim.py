@@ -2445,36 +2445,41 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(spring_constant=0.0)
         self.set_dummy_bonds(spring_constant=0.0)
 
-        # Adjust the langevin steps for a smooth relaxation
+        # Adjust the steps for a smooth relaxation
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
         # 1, Set gaussian potentials
-        self.set_gauss_potentials()
+        self.set_gauss_potentials(epsilon=1000)
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 2. Turn on lj potentials
+        # 2. Turn on lj potentials at 1% strength
         self.disable_gauss_potentials()
         self.set_lj_potentials()
-        self.update_lj_potentials(epsilon=0.1)
+        self.update_lj_potentials(epsilon=0.01)
 
         self.set_nvt_simulation_settings(time_step=0.00001)
         self.set_langevin_simulation_settings(time_step=0.00001)
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 3. Increase strength of lj potentials and update all the potential parameters
-        self.update_lj_potentials(epsilon=1.0)
-
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
-
+        # 3. Set lj potentials at 10% strength
+        self.update_lj_potentials(epsilon=0.1)
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 4. Perform a final run with the right settings for the potentials
+        # 4. Increase strength of lj potentials and update all the potential parameters
+        self.update_lj_potentials(epsilon=1.0)
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 5. Perform a quick run with the right settings for the potentials
         self.params_to_harmonic_bonds()
         self.params_to_lj_potentials()
 
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 6. Update simulation step size and run the simulation for longer time
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.set_langevin_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
     def multi_body_protocol(self, box_scale=2.0, num_steps=10, bond_tolerance=10.0,
@@ -3418,7 +3423,7 @@ def main():
         RB_simulation.make_init_gsd(RB_final_filename)
 
         # Exit
-        sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
+        # sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
@@ -3438,6 +3443,7 @@ def main():
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
+    CG3B_simulation.set_new_simulation_context()
 
     # Check if the restart or init file exists
     if os.path.isfile(CG3B_init_filename) and os.path.isfile(CG3B_restart_filename):
