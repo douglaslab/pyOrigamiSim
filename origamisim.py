@@ -2365,14 +2365,14 @@ class Simulation:
                                      overwrite=overwrite_movie)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all particles
         self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all the particles
         self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
@@ -2560,7 +2560,7 @@ class RigidBodySimulation(Simulation):
         self.set_langevin_simulation_settings(time_step=0.0001)
 
         # 1. Set gaussian potentials
-        self.set_gauss_potentials()
+        self.set_gauss_potentials(epsilon=1000.0)
 
         # Do a final run
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
@@ -2571,7 +2571,7 @@ class RigidBodySimulation(Simulation):
         # 2. Turn lj potentials on
         self.set_lj_potentials()
 
-        # Keep the LJ 10% as strong for start
+        # Keep the LJ 1% as strong for start
         self.update_lj_potentials(epsilon=0.01)
 
         # Adjust the nvt and langevin steps for a smooth relaxation
@@ -2581,15 +2581,23 @@ class RigidBodySimulation(Simulation):
         # Do a final run
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 3. Update potential parameters from dictionary
+        # 3. Keep the LJ 10% as strong for start
+        self.update_lj_potentials(epsilon=0.1)
+
+        # Do a final run
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 4. Update potential parameters from dictionary
         self.params_to_lj_potentials()
         self.params_to_harmonic_bonds()
 
-        # Adjust the nvt and langevin steps for a smooth relaxation
+        # Do a run
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 5. Do a final run
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
-        # Do a final run
         self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
 
     def estimate_spherical_proj_params(self):
@@ -2775,7 +2783,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl_lj = md.nlist.tree()
+        self.nl_lj = md.nlist.stencil()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -2841,7 +2849,7 @@ class RigidBodySimulation(Simulation):
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
         # Set neighbor list
-        self.nl_gauss    = md.nlist.tree()
+        self.nl_gauss    = md.nlist.stencil()
 
         # Save sigma value
         self.gauss_sigma   = sigma
@@ -2853,6 +2861,13 @@ class RigidBodySimulation(Simulation):
 
         # Make other interactions off
         self.gauss_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
+        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+
+    def update_gauss_potentials(self, sigma=3.0, epsilon=1000.0):
+        '''
+        Update gauss potentials
+        '''
         self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
         self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
 
@@ -2869,7 +2884,7 @@ class RigidBodySimulation(Simulation):
         self.lj_potential.disable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -2887,7 +2902,7 @@ class RigidBodySimulation(Simulation):
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3047,7 +3062,7 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl_lj = md.nlist.tree()
+        self.nl_lj = md.nlist.stencil()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -3183,7 +3198,7 @@ class CG3BodySimulation(Simulation):
         self.dtable.enable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3198,7 +3213,7 @@ class CG3BodySimulation(Simulation):
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=True)
+        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3252,7 +3267,6 @@ def main():
     parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.5)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
-    parser.add_argument("-gsd", "--gsd",      type=str,   help="Initialization gsd file", default="init.gsd")
 
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
                         help="Rigidbody simulation protocol")
@@ -3280,6 +3294,11 @@ def main():
 
     args = parser.parse_args()
 
+    # Check if the required arguments are passed to the code
+    if args.input is None:
+        parser.print_help()
+        sys.exit('Input file does not exist!')
+
     # Assign the parameters
     input_filename       = args.input
     output_directory     = args.output
@@ -3288,7 +3307,6 @@ def main():
     lj_box_scale         = args.ljscale
 
     gpu_id               = args.gpu
-    init_gsd_file        = args.gsd
 
     rb_protocol          = args.rb
     rb_nitr              = args.rbnitr
@@ -3316,7 +3334,6 @@ def main():
     root, ext       = os.path.splitext(tail)
 
     # Simulation output files
-    RB_init_filename     = output_directory+'/'+root+'_RB_init.gsd'
     RB_restart_filename  = output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = output_directory+'/'+root+'_RB.gsd'
     RB_final_filename    = output_directory+'/'+root+'_RB_final.gsd'
@@ -3372,12 +3389,9 @@ def main():
     # RB simulation part
     if not os.path.isfile(RB_final_filename):
 
-        # Check if the restart or init file exists
-        if os.path.isfile(init_gsd_file) and os.path.isfile(RB_restart_filename):
-            RB_simulation.init_from_gsd(init_gsd_file, RB_restart_filename)
-        else:
-            RB_simulation.make_snapshot()
-            RB_simulation.initialize_particles()
+        # If the final file is not generated, start RB simulation
+        RB_simulation.make_snapshot()
+        RB_simulation.initialize_particles()
 
         # Create particles and bonds
         RB_simulation.create_rigid_bodies()
@@ -3386,12 +3400,8 @@ def main():
         RB_simulation.create_special_pair_bonds()
         RB_simulation.create_special_harmonic_bonds()
 
-        # Make initialization gsd file
-        if not os.path.isfile(RB_init_filename):
-            RB_simulation.make_init_gsd(RB_init_filename)
-
         # Store dump settings
-        RB_simulation.dump_settings()
+        RB_simulation.dump_settings(overwrite_movie=True)
 
         # Set particle diameters
         RB_simulation.set_particle_diameter()
