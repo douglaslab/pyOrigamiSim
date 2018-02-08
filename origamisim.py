@@ -3047,12 +3047,8 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-<<<<<<< HEAD
 
-        self.nl_lj = md.nlist.stencil()
-=======
         self.nl_lj = md.nlist.tree()
->>>>>>> dev
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
