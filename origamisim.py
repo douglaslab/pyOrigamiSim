@@ -2979,7 +2979,7 @@ class CG3BodySimulation(Simulation):
         self.origami.update_from_CG3B_simulation(restart_file)
 
         # Reinitialize rigid body centers and particle positions
-        self.origami.prepare_CG3B_rigid_body_particles()
+        self.origami.prepare_CG3B_particles()
 
     def make_snapshot(self, expansion_factor=1.0):
         '''
