@@ -3444,7 +3444,6 @@ def main():
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
-    CG3B_simulation.set_new_simulation_context()
 
     # Check if the restart or init file exists
     if os.path.isfile(CG3B_init_filename) and os.path.isfile(CG3B_restart_filename):
