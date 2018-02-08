@@ -2225,8 +2225,13 @@ class Simulation:
         '''
         Initialize relaxation protocol
         '''
-        context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
-        context.SimulationContext()
+        self.context = context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+
+    def set_new_simulation_context(self):
+        '''
+        Set new simulation context
+        '''
+        self.context = context.SimulationContext()
 
     def take_snapshot(self):
         '''
@@ -2433,26 +2438,42 @@ class RigidBodySimulation(Simulation):
         self.create_wall_group()
 
         # Add cube wall
-        self.add_cube_wall(0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax)
+        self.add_cube_wall(0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax)
 
         # Set harmonic bonds
         self.set_harmonic_bonds(rigid_spring_constant=1000.0)
         self.set_special_harmonic_bonds(spring_constant=0.0)
         self.set_dummy_bonds(spring_constant=0.0)
 
-        # 1. Turn on lj potentials
-        self.set_lj_potentials(epsilon=0.1)
+        # Adjust the langevin steps for a smooth relaxation
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.set_langevin_simulation_settings(time_step=0.0001)
+
+        # 1, Set gaussian potentials
+        self.set_gauss_potentials()
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 2. Turn on lj potentials
+        self.disable_gauss_potentials()
+        self.set_lj_potentials()
+        self.update_lj_potentials(epsilon=0.1)
 
         self.set_nvt_simulation_settings(time_step=0.00001)
         self.set_langevin_simulation_settings(time_step=0.00001)
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 2. Increase strength of lj potentials
+        # 3. Increase strength of lj potentials and update all the potential parameters
         self.update_lj_potentials(epsilon=1.0)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
+
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+        # 4. Perform a final run with the right settings for the potentials
+        self.params_to_harmonic_bonds()
+        self.params_to_lj_potentials()
 
         self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
@@ -2529,15 +2550,16 @@ class RigidBodySimulation(Simulation):
         self.update_box_dimensions(box_scale*new_Lmax, box_scale*new_Lmax, box_scale*new_Lmax)
 
         # Add cube wall
-        self.add_cube_wall(0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax, 0.35*box_scale*new_Lmax)
+        self.add_cube_wall(0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax)
 
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
 
         # Adjust the langevin steps for a smooth relaxation
+        self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
-        # Set gaussian potentials
+        # 1. Set gaussian potentials
         self.set_gauss_potentials()
 
         # Do a final run
@@ -2546,21 +2568,26 @@ class RigidBodySimulation(Simulation):
         # Disable gauss potentials
         self.disable_gauss_potentials()
 
-        # Turn lj potentials on
+        # 2. Turn lj potentials on
         self.set_lj_potentials()
 
         # Keep the LJ 10% as strong for start
-        self.update_lj_potentials(epsilon=0.1)
+        self.update_lj_potentials(epsilon=0.01)
 
-        # Adjust the langevin steps for a smooth relaxation
+        # Adjust the nvt and langevin steps for a smooth relaxation
+        self.set_nvt_simulation_settings(time_step=0.00001)
         self.set_langevin_simulation_settings(time_step=0.00001)
 
         # Do a final run
-        self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=simulation_steps)
+        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # Update potential parameters from dictionary
+        # 3. Update potential parameters from dictionary
         self.params_to_lj_potentials()
         self.params_to_harmonic_bonds()
+
+        # Adjust the nvt and langevin steps for a smooth relaxation
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.set_langevin_simulation_settings(time_step=0.0001)
 
         # Do a final run
         self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
@@ -2748,7 +2775,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl_lj = md.nlist.cell()
+        self.nl_lj = md.nlist.tree()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -2814,7 +2841,7 @@ class RigidBodySimulation(Simulation):
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
         # Set neighbor list
-        self.nl_gauss    = md.nlist.cell()
+        self.nl_gauss    = md.nlist.tree()
 
         # Save sigma value
         self.gauss_sigma   = sigma
@@ -3020,7 +3047,7 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-        self.nl_lj = md.nlist.stencil()
+        self.nl_lj = md.nlist.tree()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -3221,7 +3248,7 @@ def main():
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory",       default='.')
 
     parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=10)
-    parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.2)
+    parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.5)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
     parser.add_argument("-gsd", "--gsd",      type=str,   help="Initialization gsd file", default="init.gsd")
