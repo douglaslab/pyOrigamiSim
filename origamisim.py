@@ -2038,6 +2038,16 @@ class Simulation:
         # Scaling factors
         self.expansion_factor        = 1.0
 
+    def set_cuboid_box(self, Lx, Ly, Lz):
+        '''
+        Set cuboid box
+        '''
+
+    def set_cube_box(self, L):
+        '''
+        Set cube box
+        '''
+
     def set_particle_diameter(self):
         '''
         Set particle diameter
@@ -2400,6 +2410,8 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
+        self.rb_quit_early = False
+
     def read_sim_parameters(self, parameters):
         '''
         Set potential parameters
@@ -2409,6 +2421,12 @@ class RigidBodySimulation(Simulation):
             if key in self.sim_params:
                 self.sim_params[key]['k'] = self.parameters['k']
                 self.sim_params[key]['r0'] = self.parameters['r0']
+
+    def set_quit_parameter(self, quit_parameter):
+        '''
+        Set early quit parameter
+        '''
+        self.rb_quit_early = quit_parameter
 
     def update_sim_parameters(self, parameters):
         '''
@@ -2421,7 +2439,7 @@ class RigidBodySimulation(Simulation):
         # Update the all simulation parameters
         self.params_to_harmonic_bonds()
 
-    def single_body_protocol(self, box_scale=2.0, simulation_steps=1e6):
+    def single_body_protocol(self, box_scale=2.0, simulation_steps=1e6, skip_simulation = True):
         '''
         Simple single body protocol
         '''
@@ -2432,13 +2450,17 @@ class RigidBodySimulation(Simulation):
         new_Lx, new_Ly, new_Lz = self.current_Lmax
         new_Lmax = max(new_Lx, new_Ly, new_Lz)
 
-        self.update_box_dimensions(box_scale*new_Lmax, box_scale*new_Lmax, box_scale*new_Lmax)
+        self.update_box_dimensions(box_scale*new_Lx, box_scale*new_Ly, box_scale*new_Lz)
 
         # Create wall group
         self.create_wall_group()
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax)
+        self.add_cube_wall(0.5*box_scale*new_Lx, 0.5*box_scale*new_Ly, 0.5*box_scale*new_Lz)
+
+        # Skip simulation
+        if skip_simulation:
+            return
 
         # Set harmonic bonds
         self.set_harmonic_bonds(rigid_spring_constant=1000.0)
@@ -3273,6 +3295,8 @@ def main():
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
 
+    parser.add_argument('-rbq', "--rbquit", action='store_true', help="Quit RB simulation prior to use of nlists")
+
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
@@ -3319,6 +3343,7 @@ def main():
     rb_fsteps            = args.rbfsteps
     rb_interbody_cutoff  = args.rbcutoff
     rb_sim_parameters    = parse_sim_parameters(args.rbparams)
+    rb_quit_early        = args.rbquit
 
     cg3b_protocol        = args.cg
     cg3b_nitr            = args.cgnitr
@@ -3390,6 +3415,7 @@ def main():
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.estimate_spherical_proj_params()
     RB_simulation.read_sim_parameters(rb_sim_parameters)
+    RB_simulation.set_quit_parameter(rb_quit_early)
 
     # RB simulation part
     if not os.path.isfile(RB_final_filename):
@@ -3451,6 +3477,14 @@ def main():
         CG3B_simulation.make_snapshot()
         CG3B_simulation.initialize_particles()
         CG3B_simulation.make_init_gsd(CG3B_init_filename)
+
+    # Set box dimensions
+    CG3B_simulation.center_particles()
+    
+    # Update box dimensions
+    new_Lx, new_Ly, new_Lz = CG3B_simulation.current_Lmax
+    new_Lmax = max(new_Lx, new_Ly, new_Lz)
+    CG3B_simulation.update_box_dimensions(lj_box_scale*new_Lx, lj_box_scale*new_Ly, lj_box_scale*new_Lz)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
