@@ -2235,13 +2235,19 @@ class Simulation:
         '''
         Initialize relaxation protocol
         '''
-        self.context = context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+        context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+
+    def reinitialize_relax_md(self):
+        '''
+        Reinitialize relaxation protocol
+        '''
+        context.initialize()
 
     def set_new_simulation_context(self):
         '''
         Set new simulation context
         '''
-        self.context = context.SimulationContext()
+        context.SimulationContext()
 
     def take_snapshot(self):
         '''
@@ -2458,7 +2464,11 @@ class RigidBodySimulation(Simulation):
         # Add cube wall
         self.add_cube_wall(0.5*box_scale*new_Lx, 0.5*box_scale*new_Ly, 0.5*box_scale*new_Lz)
 
-        # Skip simulation
+        # Skip simulation --- Here make cube a wall and catch memory error setting gauss and LJ potentials.
+        # If memory error, quit protocol and move on with CG3B simulation.
+        # For CG3B, set a cuboid wall.
+        # For every simulation run or run_upto, try-catch particle escaping error and quit gently.
+
         if skip_simulation:
             return
 
@@ -3448,9 +3458,6 @@ def main():
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
 
-        # Exit
-        sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
-
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
     new_origami.center_origami()
@@ -3466,6 +3473,7 @@ def main():
     # Start the CG3B simulation
     CG3B_simulation         = new_origami.CG3B_simulation
     CG3B_simulation.origami = new_origami
+    CG3B_simulation.reinitialize_relax_md()
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
