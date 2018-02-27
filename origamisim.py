@@ -2476,7 +2476,7 @@ class RigidBodySimulation(Simulation):
         # Update the all simulation parameters
         self.params_to_harmonic_bonds()
 
-    def single_body_protocol(self, box_scale=2.0, simulation_steps=1e6):
+    def single_body_protocol(self, box_scale=2.0, buffer_distance=10.0, simulation_steps=1e6):
         '''
         Simple single body protocol
         '''
@@ -2487,7 +2487,7 @@ class RigidBodySimulation(Simulation):
         current_dimensions = self.get_dimensions()
         max_dimension      = max(current_dimensions)
 
-        self.set_cube_box(box_scale*max_dimension)
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Create wall group
         self.create_wall_group()
@@ -2541,7 +2541,8 @@ class RigidBodySimulation(Simulation):
         except:
             print('Didnt complete rigid body simulation. Switching to CG3B simulation.')
 
-    def multi_body_protocol(self, box_scale=2.0, num_steps=10, bond_tolerance=10.0,
+    def multi_body_protocol(self, box_scale=2.0, buffer_distance=10.0,
+                            num_steps=10, bond_tolerance=10.0,
                             simulation_steps=1e5, final_steps=1e6):
         '''
         Folding inside sphere protocol
@@ -2611,7 +2612,7 @@ class RigidBodySimulation(Simulation):
         current_dimensions = self.get_dimensions()
         max_dimension = max(current_dimensions)
 
-        self.set_cube_box(box_scale*max_dimension)
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Add cube wall
         self.add_cube_wall(0.5*box_scale)
@@ -3333,6 +3334,7 @@ def main():
 
     parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=50)
     parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.1)
+    parser.add_argument("-ljb", "--ljbuffer", type=float, help="LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
 
@@ -3373,6 +3375,7 @@ def main():
 
     box_scale            = args.boxscale
     lj_box_scale         = args.ljscale
+    lj_buffer_distance   = args.ljbuffer
 
     gpu_id               = args.gpu
 
@@ -3476,7 +3479,9 @@ def main():
 
         # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
-            RB_simulation.multi_body_protocol(box_scale=lj_box_scale, num_steps=rb_nitr,
+            RB_simulation.multi_body_protocol(box_scale=lj_box_scale,
+                                              buffer_distance=lj_buffer_distance,
+                                              num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
                                               simulation_steps=rb_nsteps, final_steps=rb_fsteps)
 
@@ -3515,8 +3520,8 @@ def main():
     CG3B_simulation.center_particles()
 
     # Set a cuboid wall
-    new_L = CG3B_simulation.get_dimensions()
-    CG3B_simulation.set_cuboid_box(lj_box_scale*new_L)
+    new_L = np.array(CG3B_simulation.get_dimensions())
+    CG3B_simulation.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
