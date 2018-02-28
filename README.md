@@ -17,3 +17,9 @@ DNA origami simulator for 3D design
 - `make -j20`
 - `make test` to check any errors.
 - `make install`
+
+### HOOMD Build instructions on MacOS Sierra
+- Install `CUDA8.0` as described in [pdf](https://developer.nvidia.com/compute/cuda/8.0/Prod2/docs/sidebar/CUDA_Installation_Guide_Mac-pdf)
+- Install `gfxCardStatus v2.3`. Check `Discrete Only`. In `Preferences`, check `Load gfxCardStatus at Startup`.
+- Uncheck `Automatic Graphics Switching` in `Energy Saver` in `System Preferences`.
+- Have eGPU installed using [automate-eGPU](https://github.com/goalque/automate-eGPU).
