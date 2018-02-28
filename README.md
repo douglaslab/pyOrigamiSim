@@ -3,6 +3,7 @@ DNA origami simulator for 3D design
 
 
 ### HOOMD Build instructions on Ubuntu 16.04
+- Make sure CUDA8.0 is installed and CUDA variables are set in `bashrc`.
 - Create a virtual environment with `python3`
 - **e.g.** `mkvirtualenv --python=/usr/bin/python3 cn25-hoomd`
 - `workon cn25-hoomd`  
