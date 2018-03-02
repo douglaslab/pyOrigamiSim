@@ -9,12 +9,16 @@ import numpy as np
 import cadnano
 import origamisimtools
 import argparse
+import warnings
 import os
 import sys
+import glob
 
 from cadnano.document import Document
 from hoomd import dump, context, data, group, init, run, run_upto
 from hoomd import md
+from shutil import copyfile
+from termcolor import cprint
 
 import gsd.hoomd
 import math
@@ -71,6 +75,37 @@ class Origami:
         # Clustering parameters
         self.num_groups_per_set           = 7
         self.radius_per_set               = 1.0
+
+    def set_output_directory(self, input_filename, output_directory=None):
+        '''
+        Set output directory
+        '''
+
+        # Parse input file
+        head, tail       = os.path.split(input_filename)
+        root, ext        = os.path.splitext(tail)
+
+        if output_directory:
+            self.output_directory = output_directory
+        else:
+            # List existing output directories
+            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(root+'_[0-9][0-9][0-9]')))
+
+            # Get the number extensions
+            number_extensions = [int(x[-3:]) for x in potential_directories]
+
+            # Get the counter
+            output_counter = 1
+            if len(number_extensions) > 0:
+                output_counter = max(number_extensions)+1
+
+            self.output_directory = root+"_%03d" % (output_counter)
+
+        # Make directory
+        os.makedirs(self.output_directory, exist_ok=True)
+
+        # Copy input file to output directory
+        copyfile(input_filename, self.output_directory+'/'+tail)
 
     def reset_nucleotide_groups(self):
         '''
@@ -241,6 +276,9 @@ class Origami:
         # Valid nucleotide group list
         valid_nucleotide_group_list = [nucleotide_group for nucleotide_group in self.nucleotide_group_list
                                        if nucleotide_group.valid]
+
+        # Sort nucleotide group list
+        valid_nucleotide_group_list.sort(key=lambda group: group.key)
 
         # initialize the numbers and the lists
         self.num_rigid_bodies = 0
@@ -2038,6 +2076,78 @@ class Simulation:
         # Scaling factors
         self.expansion_factor        = 1.0
 
+    def read_sim_parameters(self, parameters):
+        '''
+        Set potential parameters
+        '''
+
+        for key in parameters:
+            if key in self.sim_params:
+                if 'k' in parameters[key]:
+                    self.sim_params[key]['k']  = parameters[key]['k']
+                if 'r0' in parameters[key]:
+                    self.sim_params[key]['r0'] = parameters[key]['r0']
+
+    def catch_sim_error(self,err):
+        '''
+        Catch the simulation error and guide user appropriately
+        '''
+        message = err.args[0]
+        if message == 'Error computing cell list':
+            color_print('LJ box size is too small. Increase lj box size (e.g. -ljs 2.0)')
+        elif message == 'CUDA Error':
+            color_print('LJ box size is too big. Decrease lj box size (e.g. -ljs 1.1)')
+        elif message == 'scan failed to get memory buffer':
+            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
+
+    def write_simulation_parameters(self,fname):
+        '''
+        Write simulation parameters
+        '''
+        # Open file to write
+        f = open(fname,'w')
+        for potential in self.sim_params:
+            f.write('%-20s: '%(potential))
+            for param in sorted(self.sim_params[potential]):
+                f.write('%8s:%-12.3f '%(param, self.sim_params[potential][param]))
+            f.write('\n')
+        f.close()
+
+    def set_cuboid_box(self, L):
+        '''
+        Set cuboid box
+        '''
+
+        # Check the length of L
+        if len(L) < 3:
+            sys.exit('Requires 3 element array')
+
+        new_box = data.boxdim(Lx=L[0], Ly=L[1], Lz=L[2])
+        self.system.box = new_box
+
+    def set_cube_box(self, L):
+        '''
+        Set cube box
+        '''
+        new_box = data.boxdim(Lx=L, Ly=L, Lz=L)
+        self.system.box = new_box
+
+    def get_dimensions(self):
+        '''
+        Get current dimensions
+        '''
+        return self.current_Lmax
+
+    def determine_dimensions(self):
+        '''
+        Determine system dimensions in x,y,z
+        '''
+        self.current_particle_positions = np.array([particle.position for particle in self.system.particles])
+
+        # Get the maximum dimensions
+        self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
+                             np.min(self.current_particle_positions, axis=0))
+
     def set_particle_diameter(self):
         '''
         Set particle diameter
@@ -2057,7 +2167,7 @@ class Simulation:
         new_box = data.boxdim(Lx=scale*old_Lx, Ly=scale*old_Ly, Lz=scale*old_Lz)
         self.system.box = new_box
 
-        print('New box dimensions are: %d-%d-%d' % (new_box.Lx, new_box.Ly, new_box.Lz))
+        color_print('New box dimensions are: %d-%d-%d' % (new_box.Lx, new_box.Ly, new_box.Lz))
 
     def expand_simulation(self, scale=2.0):
         '''
@@ -2082,9 +2192,22 @@ class Simulation:
         '''
         self.wallstructure.add_sphere(r=radius, origin=(0, 0, 0))
 
-    def add_cube_wall(self, Lx, Ly, Lz):
+    def add_cube_wall(self, L):
         '''
         Add a cube wall
+        '''
+        self.wallstructure.add_plane(origin=(L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(-L, 0, 0), normal=(0, 0, 0), inside=True)
+
+        self.wallstructure.add_plane(origin=(0, L, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, -L, 0), normal=(0, 0, 0), inside=True)
+
+        self.wallstructure.add_plane(origin=(0, 0, L), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, -L), normal=(0, 0, 0), inside=True)
+
+    def add_cuboid_wall(self, Lx, Ly, Lz):
+        '''
+        Add a cuboid wall
         '''
         self.wallstructure.add_plane(origin=(Lx, 0, 0), normal=(0, 0, 0), inside=True)
         self.wallstructure.add_plane(origin=(-Lx, 0, 0), normal=(0, 0, 0), inside=True)
@@ -2209,7 +2332,7 @@ class Simulation:
             self.Ly = self.Lmax
             self.Lz = self.Lmax
 
-        print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
 
     def update_box_dimensions(self, new_Lx, new_Ly, new_Lz):
         '''
@@ -2219,19 +2342,25 @@ class Simulation:
         new_box = data.boxdim(Lx=new_Lx, Ly=new_Ly, Lz=new_Lz)
         self.system.box = new_box
 
-        print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
 
     def initialize_relax_md(self, gpu_id=0):
         '''
         Initialize relaxation protocol
         '''
-        self.context = context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+        context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+
+    def reinitialize_relax_md(self):
+        '''
+        Reinitialize relaxation protocol
+        '''
+        context.initialize()
 
     def set_new_simulation_context(self):
         '''
         Set new simulation context
         '''
-        self.context = context.SimulationContext()
+        context.SimulationContext()
 
     def take_snapshot(self):
         '''
@@ -2400,16 +2529,6 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
-    def read_sim_parameters(self, parameters):
-        '''
-        Set potential parameters
-        '''
-
-        for key in parameters:
-            if key in self.sim_params:
-                self.sim_params[key]['k'] = self.parameters['k']
-                self.sim_params[key]['r0'] = self.parameters['r0']
-
     def update_sim_parameters(self, parameters):
         '''
         Update sim parameters from parameters dictionary
@@ -2421,7 +2540,7 @@ class RigidBodySimulation(Simulation):
         # Update the all simulation parameters
         self.params_to_harmonic_bonds()
 
-    def single_body_protocol(self, box_scale=2.0, simulation_steps=1e6):
+    def single_body_protocol(self, box_scale=2.0, buffer_distance=10.0, simulation_steps=1e6):
         '''
         Simple single body protocol
         '''
@@ -2429,16 +2548,16 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Update box dimensions
-        new_Lx, new_Ly, new_Lz = self.current_Lmax
-        new_Lmax = max(new_Lx, new_Ly, new_Lz)
+        current_dimensions = self.get_dimensions()
+        max_dimension      = max(current_dimensions)
 
-        self.update_box_dimensions(box_scale*new_Lmax, box_scale*new_Lmax, box_scale*new_Lmax)
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Create wall group
         self.create_wall_group()
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax)
+        self.add_cube_wall(0.5*box_scale*max_dimension)
 
         # Set harmonic bonds
         self.set_harmonic_bonds(rigid_spring_constant=1000.0)
@@ -2449,40 +2568,48 @@ class RigidBodySimulation(Simulation):
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
-        # 1, Set gaussian potentials
-        self.set_gauss_potentials(epsilon=1000)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+        # Exception handling
+        try:
+            # 1, Set gaussian potentials
+            self.set_gauss_potentials(epsilon=1000)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 2. Turn on lj potentials at 1% strength
-        self.disable_gauss_potentials()
-        self.set_lj_potentials()
-        self.update_lj_potentials(epsilon=0.01)
+            # 2. Turn on lj potentials at 1% strength
+            self.disable_gauss_potentials()
+            self.set_lj_potentials()
+            self.update_lj_potentials(epsilon=0.01)
 
-        self.set_nvt_simulation_settings(time_step=0.00001)
-        self.set_langevin_simulation_settings(time_step=0.00001)
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.set_langevin_simulation_settings(time_step=0.00001)
 
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 3. Set lj potentials at 10% strength
-        self.update_lj_potentials(epsilon=0.1)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            # 3. Set lj potentials at 10% strength
+            self.update_lj_potentials(epsilon=0.1)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 4. Increase strength of lj potentials and update all the potential parameters
-        self.update_lj_potentials(epsilon=1.0)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            # 4. Increase strength of lj potentials and update all the potential parameters
+            self.update_lj_potentials(epsilon=1.0)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 5. Perform a quick run with the right settings for the potentials
-        self.params_to_harmonic_bonds()
-        self.params_to_lj_potentials()
+            # 5. Perform a quick run with the right settings for the potentials
+            self.params_to_harmonic_bonds()
+            self.params_to_lj_potentials()
 
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 6. Update simulation step size and run the simulation for longer time
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            # 6. Update simulation step size and run the simulation for longer time
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+        finally:
+            color_print('Completed RB simulation. Moving to CG3B simulation')
 
-    def multi_body_protocol(self, box_scale=2.0, num_steps=10, bond_tolerance=10.0,
+    def multi_body_protocol(self, box_scale=2.0, buffer_distance=10.0,
+                            num_steps=10, bond_tolerance=10.0,
                             simulation_steps=1e5, final_steps=1e6):
         '''
         Folding inside sphere protocol
@@ -2523,7 +2650,7 @@ class RigidBodySimulation(Simulation):
             self.read_distances()
             self.get_min_max_interbody_distances()
 
-            print('Minimum interbody distance is %.1f' % (self.min_interbody_distance))
+            color_print('Current min interbody distance is %.1f' % (self.min_interbody_distance))
 
             # If minimum interbody distance is smaller than the cutoff value, quit
             if self.min_interbody_distance < bond_tolerance:
@@ -2549,13 +2676,13 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Change box dimensions
-        new_Lx, new_Ly, new_Lz = self.current_Lmax
-        new_Lmax = max(new_Lx, new_Ly, new_Lz)
+        current_dimensions = self.get_dimensions()
+        max_dimension = max(current_dimensions)
 
-        self.update_box_dimensions(box_scale*new_Lmax, box_scale*new_Lmax, box_scale*new_Lmax)
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax, 0.5*box_scale*new_Lmax)
+        self.add_cube_wall(0.5*box_scale)
 
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
@@ -2564,46 +2691,53 @@ class RigidBodySimulation(Simulation):
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
-        # 1. Set gaussian potentials
-        self.set_gauss_potentials(epsilon=1000.0)
+        # Set error handling for CUDA memory and particle escaping box 
+        try:
+            # 1. Set gaussian potentials
+            self.set_gauss_potentials(epsilon=1000.0)
 
-        # Do a final run
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            # Do a final run
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-        # Disable gauss potentials
-        self.disable_gauss_potentials()
+            # Disable gauss potentials
+            self.disable_gauss_potentials()
 
-        # 2. Turn lj potentials on
-        self.set_lj_potentials()
+            # 2. Turn lj potentials on
+            self.set_lj_potentials()
 
-        # Keep the LJ 1% as strong for start
-        self.update_lj_potentials(epsilon=0.01)
+            # Keep the LJ 1% as strong for start
+            self.update_lj_potentials(epsilon=0.01)
 
-        # Adjust the nvt and langevin steps for a smooth relaxation
-        self.set_nvt_simulation_settings(time_step=0.00001)
-        self.set_langevin_simulation_settings(time_step=0.00001)
+            # Adjust the nvt and langevin steps for a smooth relaxation
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.set_langevin_simulation_settings(time_step=0.00001)
 
-        # Do a final run
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            # Do a final run
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 3. Keep the LJ 10% as strong for start
-        self.update_lj_potentials(epsilon=0.1)
+            # 3. Keep the LJ 10% as strong for start
+            self.update_lj_potentials(epsilon=0.1)
 
-        # Do a final run
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            # Do a final run
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 4. Update potential parameters from dictionary
-        self.params_to_lj_potentials()
-        self.params_to_harmonic_bonds()
+            # 4. Update potential parameters from dictionary
+            self.params_to_lj_potentials()
+            self.params_to_harmonic_bonds()
 
-        # Do a run
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            # Do a run
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
 
-        # 5. Do a final run
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
+            # 5. Do a final run
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.set_langevin_simulation_settings(time_step=0.0001)
 
-        self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
+            self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+        finally:
+            color_print('Completed RB simulation. Moving to CG3B simulation')
 
     def estimate_spherical_proj_params(self):
         '''
@@ -2950,15 +3084,6 @@ class CG3BodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
-    def read_sim_parameters(self, parameters):
-        '''
-        Set potential parameters
-        '''
-        for key in parameters:
-            if key in self.sim_params:
-                self.sim_params[key]['k'] = self.parameters['k']
-                self.sim_params[key]['r0'] = self.parameters['r0']
-
     def update_sim_parameters(self, parameters):
         '''
         Update sim parameters from parameters dictionary
@@ -3008,40 +3133,48 @@ class CG3BodySimulation(Simulation):
         '''
         Simple folding protocol
         '''
-        self.enable_harmonic_dihedrals()
-        self.set_langevin_simulation_settings(time_step=0.0001)
-        self.set_nvt_simulation_settings(time_step=0.0001)
+        try:
+            self.enable_harmonic_dihedrals()
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.set_nvt_simulation_settings(time_step=0.0001)
 
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
 
     def multi_step_protocol(self, num_steps=5, simulation_steps=1e5, final_steps=1e7):
         '''
         Protocol that facilititates quick observation of bending
         '''
-        for i in range(num_steps):
-            # 1. Disable harmonic dihedrals
-            self.disable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
+        try:
+            for i in range(num_steps):
+                # 1. Disable harmonic dihedrals
+                self.disable_harmonic_dihedrals()
+                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-            # 2. Enable harmonic dihedrals without crossover particles
-            self.enable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
-            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
+                # 2. Enable harmonic dihedrals without crossover particles
+                self.enable_harmonic_dihedrals()
+                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
+                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-            # 3.Run with harmonic dihedrals including crossover particles
-            self.enable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
+                # 3.Run with harmonic dihedrals including crossover particles
+                self.enable_harmonic_dihedrals()
+                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
-        # Finally go for a longer run
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
+            # Finally go for a longer run
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
 
     def initialize_particles(self):
         '''
@@ -3254,23 +3387,36 @@ def parse_sim_parameters(parameter_input):
         else:
             continue
         if len(parameter_list) > 1:
-            parameter_dict[potential_type]['k'] = int(parameter_list[1])
+            parameter_dict[potential_type]['k']  = float(parameter_list[1])
 
         if len(parameter_list) > 2:
-            parameter_dict[potential_type]['r0'] = int(parameter_list[2])
+            parameter_dict[potential_type]['r0'] = float(parameter_list[2])
 
     return parameter_dict
 
+def write_input_parameters(fname, args_dict):
+    '''
+    Write input parameters
+    '''
+    f = open(fname, 'w')
+    for key in args_dict:
+        f.write('%-10s: %-10s\n' % (key, args_dict[key]))
+
+    f.close()
+
+def color_print(text):
+    cprint(text,'white','on_red',attrs=['bold'])
 
 def main():
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
-    parser.add_argument("-o",   "--output",   type=str,   help="Output directory",       default='.')
+    parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=10)
+    parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=50)
     parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.5)
+    parser.add_argument("-ljb", "--ljbuffer", type=float, help="LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
 
@@ -3298,6 +3444,10 @@ def main():
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e7)
 
+    parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
+                        help="Restarts CG3B simulation")
+
+
     args = parser.parse_args()
 
     # Check if the required arguments are passed to the code
@@ -3311,6 +3461,7 @@ def main():
 
     box_scale            = args.boxscale
     lj_box_scale         = args.ljscale
+    lj_buffer_distance   = args.ljbuffer
 
     gpu_id               = args.gpu
 
@@ -3326,27 +3477,32 @@ def main():
     cg3b_nsteps          = args.cgnsteps
     cg3b_fsteps          = args.cgfsteps
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
+    cg3b_restart         = args.restartcg
+
+    # Prepare args dict
+    args_dict = {'input':    args.input,
+                 'output':   args.output,
+                 'boxscale': args.boxscale,
+                 'ljscale':  args.ljscale,
+                 'ljbuffer': args.ljbuffer,
+                 'gpu':      args.gpu,
+                 'rb':       args.rb,
+                 'rbnitr':   args.rbnitr,
+                 'rbnsteps': args.rbnsteps,
+                 'rbfsteps': args.rbfsteps,
+                 'rbcutoff': args.rbcutoff,
+                 'rbparams': args.rbparams,
+                 'cg':       args.cg,
+                 'cgnitr':   args.cgnitr,
+                 'cgnsteps': args.cgnsteps,
+                 'cgfsteps': args.cgfsteps,
+                 'cgparams': args.cgparams,
+                 'restartcg':args.restartcg
+                 }
 
     # Check if input file exists
     if not os.path.isfile(input_filename):
         sys.exit('Input file does not exist!')
-
-    # Check if output directory exists
-    if not os.path.isdir(output_directory):
-        sys.exit('Output directory does not exist!')
-
-    # Define output filename
-    head, tail      = os.path.split(input_filename)
-    root, ext       = os.path.splitext(tail)
-
-    # Simulation output files
-    RB_restart_filename  = output_directory+'/'+root+'_RB_restart.gsd'
-    RB_output_filename   = output_directory+'/'+root+'_RB.gsd'
-    RB_final_filename    = output_directory+'/'+root+'_RB_final.gsd'
-
-    CG3B_init_filename     = output_directory+'/'+root+'_CG3B_init.gsd'
-    CG3B_restart_filename  = output_directory+'/'+root+'_CG3B_restart.gsd'
-    CG3B_output_filename   = output_directory+'/'+root+'_CG3B.gsd'
 
     # Initialize cadnano
     app = cadnano.app()
@@ -3358,6 +3514,7 @@ def main():
     # Parse the structure for simulation
     new_origami      = Origami()
     new_origami.part = doc.activePart()
+    new_origami.set_output_directory(input_filename, output_directory)
     new_origami.get_oligos()
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
@@ -3373,6 +3530,26 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
+
+    # Set output files
+    head, tail      = os.path.split(input_filename)
+    root, ext       = os.path.splitext(tail)
+
+    # Simulation output files
+    RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
+    RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
+    RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
+
+    CG3B_init_filename     = new_origami.output_directory+'/'+root+'_CG3B_init.gsd'
+    CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
+    CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
+
+    args_filename        = new_origami.output_directory+'/args.txt'
+    rb_params_filename   = new_origami.output_directory+'/rb_simparams.txt'
+    cg3b_params_filename = new_origami.output_directory+'/cg3b_simparams.txt'
+
+    # Write args to args file
+    write_input_parameters(args_filename, args_dict)
 
     # Prepare for Rigid-Body simulation
     new_origami.prepare_RB_rigid_body_centers()
@@ -3390,6 +3567,8 @@ def main():
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.estimate_spherical_proj_params()
+
+    # Read simulation parameters
     RB_simulation.read_sim_parameters(rb_sim_parameters)
 
     # RB simulation part
@@ -3412,19 +3591,19 @@ def main():
         # Set particle diameters
         RB_simulation.set_particle_diameter()
 
+        # Write simulation parameters
+        RB_simulation.write_simulation_parameters(rb_params_filename)
+
         # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
-            RB_simulation.multi_body_protocol(box_scale=lj_box_scale, num_steps=rb_nitr,
+            RB_simulation.multi_body_protocol(box_scale=lj_box_scale,
+                                              buffer_distance=lj_buffer_distance,
+                                              num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
                                               simulation_steps=rb_nsteps, final_steps=rb_fsteps)
-        else:
-            RB_simulation.single_body_protocol(box_scale=lj_box_scale, simulation_steps=rb_fsteps)
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
-
-        # Exit
-        sys.exit('Rigid body simulation is completed. Rerun for coarse-grained simulation')
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
@@ -3441,17 +3620,25 @@ def main():
     # Start the CG3B simulation
     CG3B_simulation         = new_origami.CG3B_simulation
     CG3B_simulation.origami = new_origami
+    CG3B_simulation.reinitialize_relax_md()
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
 
     # Check if the restart or init file exists
-    if os.path.isfile(CG3B_init_filename) and os.path.isfile(CG3B_restart_filename):
+    if not cg3b_restart and os.path.isfile(CG3B_init_filename) and os.path.isfile(CG3B_restart_filename):
         CG3B_simulation.init_from_gsd(CG3B_init_filename, CG3B_restart_filename)
     else:
         CG3B_simulation.make_snapshot()
         CG3B_simulation.initialize_particles()
         CG3B_simulation.make_init_gsd(CG3B_init_filename)
+
+    # Set box dimensions
+    CG3B_simulation.center_particles()
+
+    # Set a cuboid wall
+    new_L = np.array(CG3B_simulation.get_dimensions())
+    CG3B_simulation.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
@@ -3460,11 +3647,17 @@ def main():
     CG3B_simulation.set_harmonic_bonds()
     CG3B_simulation.set_harmonic_angles()
     CG3B_simulation.set_harmonic_dihedrals()
-    CG3B_simulation.set_lj_potentials()
+
+    # Set particle diameters
     CG3B_simulation.set_particle_diameter()
 
-    CG3B_simulation.dump_settings()
+    # If restartcg is on overwrite the move
+    CG3B_simulation.dump_settings(overwrite_movie=cg3b_restart)
     CG3B_simulation.update_sim_parameters(cg3b_sim_parameters)
+    CG3B_simulation.write_simulation_parameters(cg3b_params_filename)
+
+    # Set lj potentials
+    CG3B_simulation.set_lj_potentials()
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
