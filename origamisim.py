@@ -82,14 +82,14 @@ class Origami:
         '''
 
         # Parse input file
-        head, tail       = os.path.split(input_filename)
+        head, tail       = os.path.split(os.path.abspath(input_filename))
         root, ext        = os.path.splitext(tail)
 
         if output_directory:
             self.output_directory = output_directory
         else:
             # List existing output directories
-            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(root+'_[0-9][0-9][0-9]')))
+            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(head+'/'+root+'_[0-9][0-9][0-9]')))
 
             # Get the number extensions
             number_extensions = [int(x[-3:]) for x in potential_directories]
@@ -99,7 +99,7 @@ class Origami:
             if len(number_extensions) > 0:
                 output_counter = max(number_extensions)+1
 
-            self.output_directory = root+"_%03d" % (output_counter)
+            self.output_directory = head+'/'+root+"_%03d" % (output_counter)
 
         # Make directory
         os.makedirs(self.output_directory, exist_ok=True)
