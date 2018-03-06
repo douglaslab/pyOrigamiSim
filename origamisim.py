@@ -76,6 +76,12 @@ class Origami:
         self.num_groups_per_set           = 7
         self.radius_per_set               = 1.0
 
+    def set_circularize(self, circularize=False):
+        '''
+        Set circularize scaffold
+        '''
+        self.circularize = circularize
+
     def set_output_directory(self, input_filename, output_directory=None):
         '''
         Set output directory
@@ -89,7 +95,7 @@ class Origami:
             self.output_directory = output_directory
         else:
             # List existing output directories
-            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(head+'/'+root+'_[0-9][0-9][0-9]')))
+            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(head+'/'+root+'_sim_[0-9][0-9][0-9]')))
 
             # Get the number extensions
             number_extensions = [int(x[-3:]) for x in potential_directories]
@@ -99,7 +105,7 @@ class Origami:
             if len(number_extensions) > 0:
                 output_counter = max(number_extensions)+1
 
-            self.output_directory = head+'/'+root+"_%03d" % (output_counter)
+            self.output_directory = head+'/'+root+"_sim_%03d" % (output_counter)
 
         # Make directory
         os.makedirs(self.output_directory, exist_ok=True)
@@ -865,6 +871,55 @@ class Origami:
         self.oligos.sort(key=lambda x: (x.strand5p().idNum(), x.strand5p().idx5Prime(), int(x.strand5p().isForward())))
 
         return self.oligos
+
+    def get_scaffolds(self):
+        '''
+        Get scaffolds
+        '''
+        self.scaffolds = []
+        
+        # Iterate over oligos
+        for oligo in self.oligos:
+            strand5p  = oligo.strand5p()
+            vh        = strand5p.idNum()
+            isForward = strand5p.isForward()
+
+            # Scaffold criteria: (forward and even-number helix) or (reverse and odd-number helix)
+            if int(isForward) + vh % 2 == 1:
+                self.scaffolds.append(oligo)
+
+    def circularize_scaffolds(self):
+        '''
+        Circularize scaffolds
+        '''
+        scaffold_circularized = False
+        
+        # Iterate over all the scaffolds
+        for scaffold in self.scaffolds:
+            # Get the termini strands
+            strand5p = scaffold.strand5p()
+            strand3p = scaffold.strand3p()
+
+            # Connect strand5p and strand3p
+            if self.circularize and not scaffold.isCircular():
+
+                # Update broken scaffold value
+                scaffold_circularized = True 
+
+                if(strand5p.idNum() == strand3p.idNum() and
+                   abs(strand5p.idx5Prime() - strand3p.idx3Prime()) == 1):
+                    strand3p.merge(strand3p.idx3Prime())
+                else:
+                    strand3p.setConnection3p(strand5p)
+
+        # Read cadnano oligos and get scaffolds again
+        if scaffold_circularized:
+
+            # Get oligos
+            self.get_oligos()
+
+            # Get scaffolds
+            self.get_scaffolds()
 
     def get_coordinates(self, vh, index):
         '''
@@ -2167,7 +2222,7 @@ class Simulation:
         new_box = data.boxdim(Lx=scale*old_Lx, Ly=scale*old_Ly, Lz=scale*old_Lz)
         self.system.box = new_box
 
-        color_print('New box dimensions are: %d-%d-%d' % (new_box.Lx, new_box.Ly, new_box.Lz))
+        color_print('New box dimensions are: %d-%d-%d nm' % (new_box.Lx, new_box.Ly, new_box.Lz))
 
     def expand_simulation(self, scale=2.0):
         '''
@@ -2332,7 +2387,7 @@ class Simulation:
             self.Ly = self.Lmax
             self.Lz = self.Lmax
 
-        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d nm' % (self.Lx, self.Ly, self.Lz))
 
     def update_box_dimensions(self, new_Lx, new_Ly, new_Lz):
         '''
@@ -2342,7 +2397,7 @@ class Simulation:
         new_box = data.boxdim(Lx=new_Lx, Ly=new_Ly, Lz=new_Lz)
         self.system.box = new_box
 
-        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d nm' % (self.Lx, self.Ly, self.Lz))
 
     def initialize_relax_md(self, gpu_id=0):
         '''
@@ -2650,7 +2705,7 @@ class RigidBodySimulation(Simulation):
             self.read_distances()
             self.get_min_max_interbody_distances()
 
-            color_print('Current min interbody distance is %.1f' % (self.min_interbody_distance))
+            color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
 
             # If minimum interbody distance is smaller than the cutoff value, quit
             if self.min_interbody_distance < bond_tolerance:
@@ -3078,7 +3133,7 @@ class CG3BodySimulation(Simulation):
                            'p-b-p-angle': {'k': 1000, 'r0': np.pi},
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 10, 'r0': 34.3*np.pi/180},  # Original k:1000
+                           'backbone-dihedral': {'k': 1, 'r0': 34.3*np.pi/180},  # Original k:1000
 
                            'lj-helix': {'k': 1.0, 'r0': 3.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
@@ -3443,6 +3498,8 @@ def main():
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e7)
 
+    parser.add_argument("-circularize",   "--circularize",  action='store_true',
+                        help="Circularize scaffolds prior to simulation")
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
 
@@ -3478,6 +3535,8 @@ def main():
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
     cg3b_restart         = args.restartcg
 
+    circularize          = args.circularize
+
     # Prepare args dict
     args_dict = {'input':    args.input,
                  'output':   args.output,
@@ -3496,7 +3555,8 @@ def main():
                  'cgnsteps': args.cgnsteps,
                  'cgfsteps': args.cgfsteps,
                  'cgparams': args.cgparams,
-                 'restartcg':args.restartcg
+                 'restartcg':args.restartcg,
+                 'circularize':args.circularize
                  }
 
     # Check if input file exists
@@ -3515,6 +3575,13 @@ def main():
     new_origami.part = doc.activePart()
     new_origami.set_output_directory(input_filename, output_directory)
     new_origami.get_oligos()
+    new_origami.set_circularize(circularize)
+    new_origami.get_scaffolds()
+
+    # Circularize scaffolds if the circulazation is turned on
+    if circularize:
+        new_origami.circularize_scaffolds()
+
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
     new_origami.incorporate_skips()
