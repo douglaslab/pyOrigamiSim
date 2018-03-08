@@ -530,10 +530,12 @@ class Origami:
         # Count number of consecutive skips
         skip_counter = 0
 
-        # Keep the non skip nucleotide
-        non_skip_nucleotide = None
-
+        # Iterate over every nucleotide 
         for previous_nucleotide in self.null_nucleotides_list:
+
+            # Keep the non skip nucleotide
+            non_skip_nucleotide = previous_nucleotide
+            
             while previous_nucleotide.next_nucleotide:
 
                 # Get the current nucleotide
@@ -557,7 +559,10 @@ class Origami:
 
                 # Connect previous nucleotide to next nucleotide
                 non_skip_nucleotide.next_nucleotide                = current_nucleotide.next_nucleotide
-                current_nucleotide.next_nucleotide.prev_nucleotide = non_skip_nucleotide
+                
+                if current_nucleotide.next_nucleotide:
+                    current_nucleotide.next_nucleotide.prev_nucleotide = non_skip_nucleotide
+                
                 non_skip_nucleotide.skips_to_next_nucleotide       = skip_counter
 
                 # Make current nucleotide and nucleotide group invalid
