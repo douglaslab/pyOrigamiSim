@@ -113,6 +113,17 @@ class Origami:
         # Copy input file to output directory
         copyfile(input_filename, self.output_directory+'/'+tail)
 
+    def get_grid_type(self):
+        '''
+        Get grid type
+        '''
+        if self.part.getGridType() == 2:
+            self.grid_type = 'HONEYCOMB'
+        elif self.part.getGridType() == 1:
+            self.grid_type = 'SQUARE'
+        else:
+            self.grid_type = None
+
     def reset_nucleotide_groups(self):
         '''
         Reser nucleotide groups
@@ -248,6 +259,7 @@ class Origami:
                 new_nucleotide.oligo     = oligo
                 new_nucleotide.insert    = 0
                 new_nucleotide.key       = (vh, idx, direction)
+                new_nucleotide.origami   = self
 
                 # Read and assign coordinates
                 coordinates = self.get_coordinates(vh, idx)
@@ -729,6 +741,10 @@ class Origami:
         '''
         Create vh neighbor map
         '''
+
+        # Initilaize vh neighbormap
+        self.vh_neighbor_map = {}
+
         for previous_nucleotide in self.null_nucleotides_list:
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
@@ -776,6 +792,45 @@ class Origami:
                 if current_idx == next_idx and origamisimtools.eular_distance(current_xy, next_xy) < 2.5:
                     self.vh_neighbor_map[current_vh].add(next_vh)
                     self.vh_neighbor_map[next_vh].add(current_vh)
+
+    def is_crossover(self, current_key=None, neighbor_key=None):
+        '''
+        Check if the connection is crossover
+        '''
+
+        # Get the current and neighbor keys
+        if current_key and neighbor_key:
+            current_idNum, current_idx, current_direction = current_key
+            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key
+        else:
+            return False
+
+        # Determine index ids
+        if current_direction == -1 and neighbor_direction == +1:
+            list_index = 1
+            direction_index = 1
+        elif current_direction == +1 and neighbor_direction == -1:
+            list_index = 2
+            direction_index = 0
+        else:
+            return False
+
+        # Get neighbor list
+        neighbor_lists, pairs = self.part.potentialCrossoverMap(current_idNum, current_idx)
+
+        # Check if the neighbor vh exists
+        if neighbor_idNum not in neighbor_lists:
+            return False
+
+        # Check if the neighbor is in the list
+        results = [item[0] == current_idx and neighbor_idx in item[list_index]
+                   for item in neighbor_lists[neighbor_idNum][direction_index]]
+
+        # Return true if the sum is more than 1
+        if sum(results) > 0:
+            return True
+        else:
+            return False
 
     def create_connections(self):
         '''
@@ -1765,7 +1820,7 @@ class Connection:
         3: long range
         '''
 
-        # Get key differences
+        # Get the current and neighbor keys
 
         # Vh difference
         vh_diff        = self.next_nucleotide.vh - self.current_nucleotide.vh
@@ -1791,7 +1846,7 @@ class Connection:
 
         if abs_vh_diff  == 0 and abs_idx_diff <= 1 and abs_direction_diff == 0:
             self.code = 1
-        elif abs_idx_diff == 0 and abs_direction_diff == 2 and self.distance < self. crossover_distance:
+        elif abs_idx_diff == 0 and abs_direction_diff == 2 and self.distance < self. crossover_distance: 
             self.code = 2
         else:
             self.code = 3
@@ -3578,6 +3633,7 @@ def main():
     # Parse the structure for simulation
     new_origami      = Origami()
     new_origami.part = doc.activePart()
+
     new_origami.set_output_directory(input_filename, output_directory)
     new_origami.get_oligos()
     new_origami.set_circularize(circularize)
