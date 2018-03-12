@@ -2211,6 +2211,40 @@ class Simulation:
         # Scaling factors
         self.expansion_factor        = 1.0
 
+        # Volume parameters
+        self.box_volume              = None
+        self.particle_volume         = None
+        self.particle_density        = None
+        self.density_cutoff          = 0.1
+
+
+    def scale_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+        '''
+        Adaptive box scaling based on system dimensions
+        '''
+        # Get system dimensions
+        new_L = np.array(self.get_dimensions())
+
+        # Set a cuboid box
+        self.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
+
+
+    def get_particle_density(self):
+        '''
+        Determine particle density inside the simulation box
+        '''
+        
+        # Get box volume
+        self.box_volume = self.system.box.get_volume()
+
+        # Get particle volume
+        self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters))**3)
+
+        # Get particle density
+        self.particle_density = self.particle_volume/self.box_volume
+
+        return self.particle_density
+
     def read_sim_parameters(self, parameters):
         '''
         Set potential parameters
@@ -2222,18 +2256,6 @@ class Simulation:
                     self.sim_params[key]['k']  = parameters[key]['k']
                 if 'r0' in parameters[key]:
                     self.sim_params[key]['r0'] = parameters[key]['r0']
-
-    def catch_sim_error(self,err):
-        '''
-        Catch the simulation error and guide user appropriately
-        '''
-        message = err.args[0]
-        if message == 'Error computing cell list':
-            color_print('LJ box size is too small. Increase lj box size (e.g. -ljs 2.0)')
-        elif message == 'CUDA Error':
-            color_print('LJ box size is too big. Decrease lj box size (e.g. -ljs 1.1)')
-        elif message == 'scan failed to get memory buffer':
-            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
 
     def write_simulation_parameters(self,fname):
         '''
@@ -2477,7 +2499,7 @@ class Simulation:
         new_box = data.boxdim(Lx=new_Lx, Ly=new_Ly, Lz=new_Lz)
         self.system.box = new_box
 
-        color_print('Box dimensions are: %d-%d-%d nm' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d nm' % (new_Lx, new_Ly, new_Lz))
 
     def initialize_relax_md(self, gpu_id=0):
         '''
@@ -2663,6 +2685,34 @@ class RigidBodySimulation(Simulation):
                            'lj-b-b': {'k': 1.0, 'r0': 1.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+
+    def catch_sim_error(self,err):
+        '''
+        Catch the simulation error and guide user appropriately
+        '''
+        message = err.args[0]
+        if message == 'Error computing cell list':
+            color_print('RB LJ box size is too small. Increase RB lj box size (e.g. -rbljs 2.0)')
+        elif message == 'CUDA Error':
+            color_print('RB LJ box size is too big. Decrease RB lj box size (e.g. -rbljs 1.1)')
+        elif message == 'scan failed to get memory buffer':
+            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
+
+    def get_particle_density(self):
+        '''
+        Determine particle density inside the simulation box
+        '''
+        
+        # Get box volume
+        self.box_volume = self.system.box.get_volume()
+
+        # Get particle volume
+        self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters[len(self.rigid_bodies)+1:]))**3)
+
+        # Get particle density
+        self.particle_density = self.particle_volume/self.box_volume
+
+        return self.particle_density
 
     def update_sim_parameters(self, parameters):
         '''
@@ -3046,8 +3096,16 @@ class RigidBodySimulation(Simulation):
         Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
 
+        # Get partcile density
+        particle_density = self.get_particle_density()
+
+        color_print('Particle density is %.2f'%(particle_density))
+
         # Set neighbor list
-        self.nl_lj = md.nlist.stencil()
+        if particle_density > self.density_cutoff:
+            self.nl_lj = md.nlist.stencil()
+        else:
+            self.nl_lj = md.nlist.tree()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -3112,8 +3170,16 @@ class RigidBodySimulation(Simulation):
 
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
+        # Get partcile density
+        particle_density = self.get_particle_density()
+
+        color_print('Particle density is %.2f'%(particle_density))
+
         # Set neighbor list
-        self.nl_gauss    = md.nlist.stencil()
+        if particle_density > self.density_cutoff:
+            self.nl_gauss = md.nlist.stencil()
+        else:
+            self.nl_gauss = md.nlist.tree()
 
         # Save sigma value
         self.gauss_sigma   = sigma
@@ -3205,10 +3271,22 @@ class CG3BodySimulation(Simulation):
 
                            'backbone-dihedral': {'k': 1, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 2.7 },
+                           'lj-helix': {'k': 1.0, 'r0': 2.75},
                            'lj-p-p': {'k': 1.0,   'r0': 0.6 },
                            'lj-p-b': {'k': 1.0,   'r0': 0.45},
                            'lj-b-b': {'k': 1.0,   'r0': 0.3 }}
+
+    def catch_sim_error(self,err):
+        '''
+        Catch the simulation error and guide user appropriately
+        '''
+        message = err.args[0]
+        if message == 'Error computing cell list':
+            color_print('CG LJ box size is too small. Increase CGlj box size (e.g. -cgljs 2.0)')
+        elif message == 'CUDA Error':
+            color_print('CG LJ box size is too big. Decrease CG lj box size (e.g. -cgljs 1.1)')
+        elif message == 'scan failed to get memory buffer':
+            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
 
     def update_sim_parameters(self, parameters):
         '''
@@ -3255,10 +3333,14 @@ class CG3BodySimulation(Simulation):
                                            dihedral_types=['backbone-dihedral']
                                            )
 
-    def single_step_protocol(self, simulation_steps=1e6):
+    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, simulation_steps=1e6):
         '''
         Simple folding protocol
         '''
+
+        # Set box size
+        self.scale_box_adaptively(box_scale, buffer_distance)
+
         try:
             self.enable_harmonic_dihedrals()
             self.set_langevin_simulation_settings(time_step=0.0001)
@@ -3269,10 +3351,17 @@ class CG3BodySimulation(Simulation):
             # Catch error
             self.catch_sim_error(err)
 
-    def multi_step_protocol(self, num_steps=5, simulation_steps=1e5, final_steps=1e7):
+    def multi_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=2, simulation_steps=1e5, final_steps=1e7):
         '''
         Protocol that facilititates quick observation of bending
         '''
+
+        # Set box size
+        self.scale_box_adaptively(box_scale, buffer_distance)
+
+        # Set dihedral spring constant rigid
+        self.update_harmonic_dihedrals(spring_constant=1000)
+
         try:
             for i in range(num_steps):
                 # 1. Disable harmonic dihedrals
@@ -3282,6 +3371,9 @@ class CG3BodySimulation(Simulation):
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
                 # 2. Enable harmonic dihedrals without crossover particles
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
@@ -3289,12 +3381,21 @@ class CG3BodySimulation(Simulation):
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
                 # 3.Run with harmonic dihedrals including crossover particles
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
+            # Restore the dihedral parameters
+            self.params_to_harmonic_dihedrals()
 
             # Finally go for a longer run
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
@@ -3324,8 +3425,6 @@ class CG3BodySimulation(Simulation):
         '''
         Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
-
-        # Set neighbor list
         self.nl_lj = md.nlist.stencil()
 
         # Save sigma value
@@ -3546,9 +3645,12 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=50)
-    parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.5)
-    parser.add_argument("-ljb", "--ljbuffer", type=float, help="LJ box buffer distance", default=10.0)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=50)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=1.5)
+    parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
+
+    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=1.2)
+    parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
 
@@ -3594,8 +3696,11 @@ def main():
     output_directory     = args.output
 
     box_scale            = args.boxscale
-    lj_box_scale         = args.ljscale
-    lj_buffer_distance   = args.ljbuffer
+    rb_lj_box_scale      = args.rbljscale
+    rb_lj_buffer_distance= args.rbljbuffer
+
+    cg_lj_box_scale      = args.cgljscale
+    cg_lj_buffer_distance= args.cgljbuffer
 
     gpu_id               = args.gpu
 
@@ -3616,24 +3721,26 @@ def main():
     circularize          = args.circularize
 
     # Prepare args dict
-    args_dict = {'input':    args.input,
-                 'output':   args.output,
-                 'boxscale': args.boxscale,
-                 'ljscale':  args.ljscale,
-                 'ljbuffer': args.ljbuffer,
-                 'gpu':      args.gpu,
-                 'rb':       args.rb,
-                 'rbnitr':   args.rbnitr,
-                 'rbnsteps': args.rbnsteps,
-                 'rbfsteps': args.rbfsteps,
-                 'rbcutoff': args.rbcutoff,
-                 'rbparams': args.rbparams,
-                 'cg':       args.cg,
-                 'cgnitr':   args.cgnitr,
-                 'cgnsteps': args.cgnsteps,
-                 'cgfsteps': args.cgfsteps,
-                 'cgparams': args.cgparams,
-                 'restartcg':args.restartcg,
+    args_dict = {'input':      args.input,
+                 'output':     args.output,
+                 'boxscale':   args.boxscale,
+                 'rbljscale':  args.rbljscale,
+                 'rbljbuffer': args.rbljbuffer,
+                 'cgljscale':  args.cgljscale,
+                 'cgljbuffer': args.cgljbuffer,
+                 'gpu':        args.gpu,
+                 'rb':         args.rb,
+                 'rbnitr':     args.rbnitr,
+                 'rbnsteps':   args.rbnsteps,
+                 'rbfsteps':   args.rbfsteps,
+                 'rbcutoff':   args.rbcutoff,
+                 'rbparams':   args.rbparams,
+                 'cg':         args.cg,
+                 'cgnitr':     args.cgnitr,
+                 'cgnsteps':   args.cgnsteps,
+                 'cgfsteps':   args.cgfsteps,
+                 'cgparams':   args.cgparams,
+                 'restartcg':  args.restartcg,
                  'circularize':args.circularize
                  }
 
@@ -3741,8 +3848,9 @@ def main():
 
         # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
-            RB_simulation.multi_body_protocol(box_scale=lj_box_scale,
-                                              buffer_distance=lj_buffer_distance,
+            RB_simulation.get_particle_density()
+            RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
+                                              buffer_distance=rb_lj_buffer_distance,
                                               num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
                                               simulation_steps=rb_nsteps, final_steps=rb_fsteps)
@@ -3778,12 +3886,8 @@ def main():
         CG3B_simulation.initialize_particles()
         CG3B_simulation.make_init_gsd(CG3B_init_filename)
 
-    # Set box dimensions
+    # Center particles
     CG3B_simulation.center_particles()
-
-    # Set a cuboid wall
-    new_L = np.array(CG3B_simulation.get_dimensions())
-    CG3B_simulation.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
@@ -3806,10 +3910,15 @@ def main():
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_protocol(num_steps=cg3b_nitr, simulation_steps=cg3b_nsteps, final_steps=cg3b_fsteps)
+        CG3B_simulation.multi_step_protocol(box_scale=cg_lj_box_scale,
+                                            buffer_distance=cg_lj_buffer_distance,
+                                            num_steps=cg3b_nitr,
+                                            simulation_steps=cg3b_nsteps,
+                                            final_steps=cg3b_fsteps)
     else:
-        CG3B_simulation.single_step_protocol(simulation_steps=cg3b_fsteps)
-
+        CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
+                                             buffer_distance=cg_lj_buffer_distance,
+                                             simulation_steps=cg3b_fsteps)
 
 if __name__ == "__main__":
     main()
