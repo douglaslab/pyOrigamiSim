@@ -1021,6 +1021,7 @@ class Origami:
         self.RB_simulation.particle_charges        = []
         self.RB_simulation.particle_moment_inertia = []
         self.RB_simulation.particle_type_ids       = []
+        self.RB_simulation.particle_diameters      = []
 
         # 1. Create central rigid body particles
         for rigid_body in self.rigid_bodies:
@@ -1048,10 +1049,13 @@ class Origami:
             # 6. Add particle type id
             self.RB_simulation.particle_type_ids.append(particle_id)
 
-            # 7. Add rigid body to rigid body list
+            # 7. Add particle diameter
+            self.RB_simulation.particle_diameters.append(2)
+
+            # 8. Add rigid body to rigid body list
             self.RB_simulation.rigid_bodies.append(rigid_body)
 
-            # 8. Add rigid body to map
+            # 9. Add rigid body to map
             self.RB_simulation.map2origami[particle_id] = rigid_body
 
             # Update particle id
@@ -1084,6 +1088,9 @@ class Origami:
             # Add particle charge
             self.RB_simulation.particle_charges.append(0)
 
+            # Add particle dimeter
+            self.RB_simulation.particle_diameters.append(0.6)
+
             # Add particle moment inertia to list
             self.RB_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
 
@@ -1108,6 +1115,9 @@ class Origami:
             # Add particle charge
             self.RB_simulation.particle_charges.append(0)
 
+            # Add particle dimeter
+            self.RB_simulation.particle_diameters.append(0.3)
+
             # Add particle moment inertia to list
             self.RB_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
 
@@ -1126,6 +1136,7 @@ class Origami:
         self.RB_simulation.particle_velocities.append(np.array([0.0, 0.0, 0.0]))
         self.RB_simulation.particle_type_ids.append(self.num_rigid_bodies+2)
         self.RB_simulation.particle_charges.append(0)
+        self.RB_simulation.particle_diameters.append(1.0)
 
         # Assign dummy particle id
         self.RB_simulation.dummy_particle_id = particle_id
@@ -1175,6 +1186,7 @@ class Origami:
                         rigid_body.sim_particle_positions.append(nucleotide.coordinates["phosphate"])
                         rigid_body.sim_particle_velocities.append(nucleotide.velocities["phosphate"])
                         rigid_body.sim_particle_charges.append(0)
+                        self.RB_simulation.particle_diameters.append(0.6)
 
                         # Update the map
                         self.RB_simulation.map2origami[particle_id] = [nucleotide]
@@ -1190,6 +1202,7 @@ class Origami:
                 rigid_body.sim_particle_positions.append(base_nucleotide_list[0].coordinates["base"])
                 rigid_body.sim_particle_velocities.append(base_nucleotide_list[0].velocities["base"])
                 rigid_body.sim_particle_charges.append(0)
+                self.RB_simulation.particle_diameters.append(0.3)
 
                 # Update nucleotide base particle ids
                 for nucleotide in base_nucleotide_list:
@@ -1300,7 +1313,7 @@ class Origami:
         '''
         Prepare CG3B rigid body lj map
         '''
-        self.CG3B_simulation.lj_map = {'b-b': [], 'p-b': [], 'p-p': []}
+        self.CG3B_simulation.lj_map = {'b-b': [], 'p-b': [], 'p-p': [],'h-h': []}
 
         # Iterate over particle pairs
         for i in range(len(self.CG3B_simulation.particle_types)):
@@ -1324,7 +1337,7 @@ class Origami:
                    type_a_rb == type_b_rb and int(type_b_vh) in self.vh_neighbor_map[int(type_a_vh)]):
 
                     # Add interaction to list
-                    self.CG3B_simulation.lj_map['b-b'].append([particle_type_a, particle_type_b])
+                    self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
                 # 2. Add phosphate interactions between different rigid bodies
                 elif(type_a_atom == 'phosphate' and type_b_atom == 'phosphate' and
                      not type_a_rb == type_b_rb):
@@ -1365,6 +1378,7 @@ class Origami:
         self.CG3B_simulation.particle_moment_inertia = []
         self.CG3B_simulation.particle_type_ids       = []
         self.CG3B_simulation.particle_charges        = []
+        self.CG3B_simulation.particle_diameters      = []
 
         # Initialize number of particles
         self.CG3B_simulation.num_particles = 0
@@ -1418,6 +1432,7 @@ class Origami:
                         self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[phosphate_type]
                                                                       )
                         self.CG3B_simulation.particle_charges.append(-1)
+                        self.CG3B_simulation.particle_diameters.append(0.6)
 
                         # Update the map
                         self.CG3B_simulation.map2origami[particle_id] = [nucleotide]
@@ -1433,6 +1448,7 @@ class Origami:
                 self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
                 self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[base_type])
                 self.CG3B_simulation.particle_charges.append(0)
+                self.CG3B_simulation.particle_diameters.append(0.3)
 
                 # Update nucleotide base particle ids
                 for nucleotide in base_nucleotide_list:
@@ -1844,9 +1860,13 @@ class Connection:
         self.distance  = origamisimtools.eular_distance(self.current_nucleotide.coordinates['phosphate'],
                                                         self.next_nucleotide.coordinates['phosphate'])
 
+        # Get origami object
+        origami = self.current_nucleotide.origami
+        
         if abs_vh_diff  == 0 and abs_idx_diff <= 1 and abs_direction_diff == 0:
             self.code = 1
-        elif abs_idx_diff == 0 and abs_direction_diff == 2 and self.distance < self. crossover_distance: 
+        elif(abs_idx_diff == 0 and abs_direction_diff == 2 and
+              origami.is_crossover(self.current_nucleotide.key, self.next_nucleotide.key)):
             self.code = 2
         else:
             self.code = 3
@@ -2269,7 +2289,7 @@ class Simulation:
         '''
         # Fix diameters for visualization
         for i in range(0, len(self.system.particles)):
-            self.system.particles[i].diameter = 0.8
+            self.system.particles[i].diameter = self.particle_diameters[i]
 
     def expand_box(self, scale=2.0):
         '''
@@ -2997,16 +3017,6 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_lj.disable()
 
-    def set_particle_diameter(self):
-        '''
-        Particle diameters for visualization
-        '''
-
-        for i in range(0, self.num_rigid_bodies):
-            self.system.particles[i].diameter = 2.0
-        for i in range(self.num_rigid_bodies, len(self.system.particles)):
-            self.system.particles[i].diameter = 0.8
-
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Set harmonic bonds
@@ -3183,21 +3193,22 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},  # Original k:1000
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},   # Original k:1000
                            'p-p-cross': {'k': 100, 'r0': 0.745},    # Original k:100
                            'p-p-soft': {'k': 100, 'r0': 0.745},     # Original k:100
                            'p-b': {'k': 1000, 'r0': 1.125},
                            'b-b': {'k': 1000, 'r0': 0.34},
 
-                           'axis-angle': {'k': 1000, 'r0': np.pi},
-                           'p-b-p-angle': {'k': 1000, 'r0': np.pi},
+                           'axis-angle': {'k': 1000, 'r0': np.pi}, 
+                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180}, # Original r0: np.pi 
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
                            'backbone-dihedral': {'k': 1, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 3.0},
-                           'lj-p-p': {'k': 1.0, 'r0': 1.0},
-                           'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+                           'lj-helix': {'k': 1.0, 'r0': 2.7 },
+                           'lj-p-p': {'k': 1.0,   'r0': 0.6 },
+                           'lj-p-b': {'k': 1.0,   'r0': 0.45},
+                           'lj-b-b': {'k': 1.0,   'r0': 0.3 }}
 
     def update_sim_parameters(self, parameters):
         '''
@@ -3319,12 +3330,14 @@ class CG3BodySimulation(Simulation):
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
-                           'b-b': self.sim_params['lj-helix']['r0'],
-                           'p-b': self.sim_params['lj-p-b']['r0']}
+                           'h-h': self.sim_params['lj-helix']['r0'],
+                           'p-b': self.sim_params['lj-p-b']['r0'],
+                           'b-b': self.sim_params['lj-b-b']['r0']}
 
         self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
-                           'b-b': self.sim_params['lj-helix']['k'],
-                           'p-b': self.sim_params['lj-p-b']['k']}
+                           'h-h': self.sim_params['lj-helix']['k'],
+                           'p-b': self.sim_params['lj-p-b']['k'],
+                           'b-b': self.sim_params['lj-b-b']['k']}
 
         # Maximum sigma value in the system
         max_sigma = max(self.lj_sigma.values())
@@ -3344,16 +3357,21 @@ class CG3BodySimulation(Simulation):
                                              r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
 
         # 2. Set inter-helical lj parameters
-        for type_a, type_b in self.lj_map['b-b']:
-            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['b-b'],
-                                             sigma=self.lj_sigma['b-b'],
-                                             r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
+        for type_a, type_b in self.lj_map['h-h']:
+            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['h-h'],
+                                             sigma=self.lj_sigma['h-h'],
+                                             r_cut=self.lj_sigma['h-h']*2.0**(1.0/6))
 
         # 3. Set base-phosphate lj parameters
         for type_a, type_b in self.lj_map['p-b']:
             self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['p-b'],
                                              sigma=self.lj_sigma['p-b'],
                                              r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
+        # 4. Set base-base lj parameters
+        for type_a, type_b in self.lj_map['b-b']:
+            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['b-b'],
+                                             sigma=self.lj_sigma['b-b'],
+                                             r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
 
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
