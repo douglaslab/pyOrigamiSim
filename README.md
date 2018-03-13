@@ -14,7 +14,7 @@ DNA origami simulator for 3D design
 - Make sure CUDA8.0 is installed and CUDA variables are set in `bashrc`.
 - Create a virtual environment with `python3`
 - **e.g.** `mkvirtualenv --python=/usr/bin/python3 cn25-hoomd`
-- `workon cn25-hoomd`  
+- `workon cn25-hoomd`
 - Install required packages inside virtual environment (Do not install `sqlite3` or `mpich2`).
 - `export SOFTWARE_ROOT=/path/to/prefix`
 - `git clone --recursive https://bitbucket.org/glotzer/hoomd-blue`
@@ -34,14 +34,19 @@ DNA origami simulator for 3D design
 
 #### OVITO Build instructions on Ubuntu 16.04
 - Install the dependencies.<br>
-`sudo apt-get install build-essential git cmake-curses-gui qt5-default libboost-dev libqt5scintilla2-dev \
+
+```
+sudo apt-get install build-essential git cmake-curses-gui qt5-default libboost-dev libqt5scintilla2-dev \
                      libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavresample-dev \
                      libavutil-dev libswscale-dev libnetcdf-dev libhdf5-dev libhdf5-serial-dev \
                      libbotan1.10-dev libmuparser-dev libqwt-qt5-dev python3-dev \
                      python3-sphinx python3-numpy python3-matplotlib python3-pyqt5 \
-                     libfftw3-dev xsltproc docbook-xml libqt5svg5 libqt5svg5-dev`
+                     libfftw3-dev xsltproc docbook-xml libqt5svg5 libqt5svg5-dev
+```
  - Create build directory and generate Makefile.<br>
- `cd ovito
+ 
+```
+cd ovito
 mkdir build
 cd build
 cmake -DOVITO_BUILD_DOCUMENTATION=ON \
@@ -49,7 +54,9 @@ cmake -DOVITO_BUILD_DOCUMENTATION=ON \
       -DPYTHON_EXECUTABLE=/usr/bin/python3 \
       -DPYTHON_INCLUDE_DIR=/usr/include/python3.5m \
       -DPYTHON_LIBRARY=/usr/lib/x86_64-linux-gnu/libpython3.5m.so \
-      ..`
+      ..
+ ```
+ 
  - Compile source.<br>
  `make -j4`
  
