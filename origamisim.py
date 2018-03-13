@@ -3271,10 +3271,10 @@ class CG3BodySimulation(Simulation):
 
                            'backbone-dihedral': {'k': 1, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 2.75},
+                           'lj-helix': {'k': 1.0, 'r0': 3.00},
                            'lj-p-p': {'k': 1.0,   'r0': 0.6 },
-                           'lj-p-b': {'k': 1.0,   'r0': 0.45},
-                           'lj-b-b': {'k': 1.0,   'r0': 0.3 }}
+                           'lj-p-b': {'k': 1.0,   'r0': 0.47},
+                           'lj-b-b': {'k': 1.0,   'r0': 0.34}}
 
     def catch_sim_error(self,err):
         '''
