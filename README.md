@@ -16,7 +16,6 @@ DNA origami simulator for 3D design
 - **e.g.** `mkvirtualenv --python=/usr/bin/python3 cn25-hoomd`
 - `workon cn25-hoomd`
 - Install required packages inside virtual environment (Do not install `sqlite3` or `mpich2`).
-- `export SOFTWARE_ROOT=/path/to/prefix`
 - `git clone https://github.com/turalaksel/hoomd-blue.git`
 - `cd hoomd-blue`
 - `mkdir build`
