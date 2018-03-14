@@ -40,23 +40,21 @@ sudo apt-get install build-essential git cmake-curses-gui qt5-default libboost-d
                      libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavresample-dev \
                      libavutil-dev libswscale-dev libnetcdf-dev libhdf5-dev libhdf5-serial-dev \
                      libbotan1.10-dev libmuparser-dev libqwt-qt5-dev python3-dev \
-                     python3-sphinx python3-numpy python3-matplotlib python3-pyqt5 \
+                     python3-sphinx python3-numpy python3-matplotlib python3-pyqt5 python3-sip \
                      libfftw3-dev xsltproc docbook-xml libqt5svg5 libqt5svg5-dev
 ```
- - Create build directory and generate Makefile.<br>
+- Make sure there is no other version of pyqt5 and sip installed via `pip3 install` on a local or global path. If there is any other pyqt5 or sip installed, remove them before proceeding. Current version of ovito requires `Qt5.5.1`, `PyQt5.5.1` and `sip4.17`.
+
+- Create build directory and generate Makefile.<br>
  
 ```
 cd ovito
 mkdir build
 cd build
-cmake -DOVITO_BUILD_DOCUMENTATION=ON \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DPYTHON_EXECUTABLE=/usr/bin/python3 \
-      -DPYTHON_INCLUDE_DIR=/usr/include/python3.5m \
-      -DPYTHON_LIBRARY=/usr/lib/x86_64-linux-gnu/libpython3.5m.so \
-      ..
- ```
- 
- - Compile source.<br>
- `make -j4`
+cmake -DOVITO_BUILD_DOCUMENTATION=OFF \
+      -DCMAKE_BUILD_TYPE=Release ..
+```
+- Compile source.<br>
+`make -j20`
+- Add `build\bin` to `PATH`.
  
