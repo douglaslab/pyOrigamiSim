@@ -51,7 +51,7 @@ sudo apt-get install build-essential git cmake-curses-gui qt5-default libboost-d
 cd ovito
 mkdir build
 cd build
-cmake -DOVITO_BUILD_DOCUMENTATION=OFF \
+cmake -DOVITO_BUILD_DOCUMENTATION=ON \
       -DCMAKE_BUILD_TYPE=Release ..
 ```
 - Compile source.<br>
