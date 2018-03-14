@@ -17,14 +17,14 @@ DNA origami simulator for 3D design
 - `workon cn25-hoomd`
 - Install required packages inside virtual environment (Do not install `sqlite3` or `mpich2`).
 - `export SOFTWARE_ROOT=/path/to/prefix`
-- `git clone --recursive https://bitbucket.org/glotzer/hoomd-blue`
+- `git clone https://github.com/turalaksel/hoomd-blue.git`
 - `cd hoomd-blue`
 - `mkdir build`
 - `cd build`
-- `cmake ../ -DCMAKE_INSTALL_PREFIX=${SOFTWARE_ROOT} -DCMAKE_CXX_FLAGS=-march=native -DCMAKE_C_FLAGS=-march=native -DENABLE_CUDA=ON`
+- `cmake ../ -DCMAKE_CXX_FLAGS=-march=native -DCMAKE_C_FLAGS=-march=native -DENABLE_CUDA=ON`
 - `make -j20`
 - `make test` to check any errors.
-- `make install`
+- Add `build` to `PYTHONPATH`.
 
 #### HOOMD Build instructions on MacOS Sierra
 - Install `CUDA8.0` as described in [pdf](https://developer.nvidia.com/compute/cuda/8.0/Prod2/docs/sidebar/CUDA_Installation_Guide_Mac-pdf)
