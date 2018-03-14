@@ -11,7 +11,8 @@ DNA origami simulator for 3D design
 - Use the `master` branch on fork https://gitlab.com/turalaksel/ovito 
 
 #### HOOMD Build instructions on Ubuntu 16.04
-- Make sure CUDA8.0 is installed and CUDA variables are set in `bashrc`.
+- IDownload toolkit 8.0 from this link: https://developer.nvidia.com/cuda-80-ga2-download-archive
+- Install CUDA8.0 (`not CUDA9.0`). Set CUDA variables in `bashrc` if there is other version of CUDA installed in the system.
 - Create a virtual environment with `python3`
 - **e.g.** `mkvirtualenv --python=/usr/bin/python3 cn25-hoomd`
 - `workon cn25-hoomd`
