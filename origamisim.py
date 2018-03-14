@@ -76,20 +76,26 @@ class Origami:
         self.num_groups_per_set           = 7
         self.radius_per_set               = 1.0
 
+    def set_circularize(self, circularize=False):
+        '''
+        Set circularize scaffold
+        '''
+        self.circularize = circularize
+
     def set_output_directory(self, input_filename, output_directory=None):
         '''
         Set output directory
         '''
 
         # Parse input file
-        head, tail       = os.path.split(input_filename)
+        head, tail       = os.path.split(os.path.abspath(input_filename))
         root, ext        = os.path.splitext(tail)
 
         if output_directory:
             self.output_directory = output_directory
         else:
             # List existing output directories
-            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(root+'_[0-9][0-9][0-9]')))
+            potential_directories = list(filter(lambda x:os.path.isdir(x), glob.glob(head+'/'+root+'_sim_[0-9][0-9][0-9]')))
 
             # Get the number extensions
             number_extensions = [int(x[-3:]) for x in potential_directories]
@@ -99,13 +105,24 @@ class Origami:
             if len(number_extensions) > 0:
                 output_counter = max(number_extensions)+1
 
-            self.output_directory = root+"_%03d" % (output_counter)
+            self.output_directory = head+'/'+root+"_sim_%03d" % (output_counter)
 
         # Make directory
         os.makedirs(self.output_directory, exist_ok=True)
 
         # Copy input file to output directory
         copyfile(input_filename, self.output_directory+'/'+tail)
+
+    def get_grid_type(self):
+        '''
+        Get grid type
+        '''
+        if self.part.getGridType() == 2:
+            self.grid_type = 'HONEYCOMB'
+        elif self.part.getGridType() == 1:
+            self.grid_type = 'SQUARE'
+        else:
+            self.grid_type = None
 
     def reset_nucleotide_groups(self):
         '''
@@ -242,6 +259,7 @@ class Origami:
                 new_nucleotide.oligo     = oligo
                 new_nucleotide.insert    = 0
                 new_nucleotide.key       = (vh, idx, direction)
+                new_nucleotide.origami   = self
 
                 # Read and assign coordinates
                 coordinates = self.get_coordinates(vh, idx)
@@ -524,10 +542,12 @@ class Origami:
         # Count number of consecutive skips
         skip_counter = 0
 
-        # Keep the non skip nucleotide
-        non_skip_nucleotide = None
-
+        # Iterate over every nucleotide 
         for previous_nucleotide in self.null_nucleotides_list:
+
+            # Keep the non skip nucleotide
+            non_skip_nucleotide = previous_nucleotide
+            
             while previous_nucleotide.next_nucleotide:
 
                 # Get the current nucleotide
@@ -551,7 +571,10 @@ class Origami:
 
                 # Connect previous nucleotide to next nucleotide
                 non_skip_nucleotide.next_nucleotide                = current_nucleotide.next_nucleotide
-                current_nucleotide.next_nucleotide.prev_nucleotide = non_skip_nucleotide
+                
+                if current_nucleotide.next_nucleotide:
+                    current_nucleotide.next_nucleotide.prev_nucleotide = non_skip_nucleotide
+                
                 non_skip_nucleotide.skips_to_next_nucleotide       = skip_counter
 
                 # Make current nucleotide and nucleotide group invalid
@@ -718,6 +741,10 @@ class Origami:
         '''
         Create vh neighbor map
         '''
+
+        # Initilaize vh neighbormap
+        self.vh_neighbor_map = {}
+
         for previous_nucleotide in self.null_nucleotides_list:
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
@@ -765,6 +792,45 @@ class Origami:
                 if current_idx == next_idx and origamisimtools.eular_distance(current_xy, next_xy) < 2.5:
                     self.vh_neighbor_map[current_vh].add(next_vh)
                     self.vh_neighbor_map[next_vh].add(current_vh)
+
+    def is_crossover(self, current_key=None, neighbor_key=None):
+        '''
+        Check if the connection is crossover
+        '''
+
+        # Get the current and neighbor keys
+        if current_key and neighbor_key:
+            current_idNum, current_idx, current_direction = current_key
+            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key
+        else:
+            return False
+
+        # Determine index ids
+        if current_direction == -1 and neighbor_direction == +1:
+            list_index = 1
+            direction_index = 1
+        elif current_direction == +1 and neighbor_direction == -1:
+            list_index = 2
+            direction_index = 0
+        else:
+            return False
+
+        # Get neighbor list
+        neighbor_lists, pairs = self.part.potentialCrossoverMap(current_idNum, current_idx)
+
+        # Check if the neighbor vh exists
+        if neighbor_idNum not in neighbor_lists:
+            return False
+
+        # Check if the neighbor is in the list
+        results = [item[0] == current_idx and neighbor_idx in item[list_index]
+                   for item in neighbor_lists[neighbor_idNum][direction_index]]
+
+        # Return true if the sum is more than 1
+        if sum(results) > 0:
+            return True
+        else:
+            return False
 
     def create_connections(self):
         '''
@@ -866,6 +932,55 @@ class Origami:
 
         return self.oligos
 
+    def get_scaffolds(self):
+        '''
+        Get scaffolds
+        '''
+        self.scaffolds = []
+        
+        # Iterate over oligos
+        for oligo in self.oligos:
+            strand5p  = oligo.strand5p()
+            vh        = strand5p.idNum()
+            isForward = strand5p.isForward()
+
+            # Scaffold criteria: (forward and even-number helix) or (reverse and odd-number helix)
+            if int(isForward) + vh % 2 == 1:
+                self.scaffolds.append(oligo)
+
+    def circularize_scaffolds(self):
+        '''
+        Circularize scaffolds
+        '''
+        scaffold_circularized = False
+        
+        # Iterate over all the scaffolds
+        for scaffold in self.scaffolds:
+            # Get the termini strands
+            strand5p = scaffold.strand5p()
+            strand3p = scaffold.strand3p()
+
+            # Connect strand5p and strand3p
+            if self.circularize and not scaffold.isCircular():
+
+                # Update broken scaffold value
+                scaffold_circularized = True 
+
+                if(strand5p.idNum() == strand3p.idNum() and
+                   abs(strand5p.idx5Prime() - strand3p.idx3Prime()) == 1):
+                    strand3p.merge(strand3p.idx3Prime())
+                else:
+                    strand3p.setConnection3p(strand5p)
+
+        # Read cadnano oligos and get scaffolds again
+        if scaffold_circularized:
+
+            # Get oligos
+            self.get_oligos()
+
+            # Get scaffolds
+            self.get_scaffolds()
+
     def get_coordinates(self, vh, index):
         '''
         Given a vh and a index, returns (x,y,z)
@@ -906,6 +1021,7 @@ class Origami:
         self.RB_simulation.particle_charges        = []
         self.RB_simulation.particle_moment_inertia = []
         self.RB_simulation.particle_type_ids       = []
+        self.RB_simulation.particle_diameters      = []
 
         # 1. Create central rigid body particles
         for rigid_body in self.rigid_bodies:
@@ -933,10 +1049,13 @@ class Origami:
             # 6. Add particle type id
             self.RB_simulation.particle_type_ids.append(particle_id)
 
-            # 7. Add rigid body to rigid body list
+            # 7. Add particle diameter
+            self.RB_simulation.particle_diameters.append(2)
+
+            # 8. Add rigid body to rigid body list
             self.RB_simulation.rigid_bodies.append(rigid_body)
 
-            # 8. Add rigid body to map
+            # 9. Add rigid body to map
             self.RB_simulation.map2origami[particle_id] = rigid_body
 
             # Update particle id
@@ -969,6 +1088,9 @@ class Origami:
             # Add particle charge
             self.RB_simulation.particle_charges.append(0)
 
+            # Add particle dimeter
+            self.RB_simulation.particle_diameters.append(0.6)
+
             # Add particle moment inertia to list
             self.RB_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
 
@@ -993,6 +1115,9 @@ class Origami:
             # Add particle charge
             self.RB_simulation.particle_charges.append(0)
 
+            # Add particle dimeter
+            self.RB_simulation.particle_diameters.append(0.3)
+
             # Add particle moment inertia to list
             self.RB_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
 
@@ -1011,6 +1136,7 @@ class Origami:
         self.RB_simulation.particle_velocities.append(np.array([0.0, 0.0, 0.0]))
         self.RB_simulation.particle_type_ids.append(self.num_rigid_bodies+2)
         self.RB_simulation.particle_charges.append(0)
+        self.RB_simulation.particle_diameters.append(1.0)
 
         # Assign dummy particle id
         self.RB_simulation.dummy_particle_id = particle_id
@@ -1060,6 +1186,7 @@ class Origami:
                         rigid_body.sim_particle_positions.append(nucleotide.coordinates["phosphate"])
                         rigid_body.sim_particle_velocities.append(nucleotide.velocities["phosphate"])
                         rigid_body.sim_particle_charges.append(0)
+                        self.RB_simulation.particle_diameters.append(0.6)
 
                         # Update the map
                         self.RB_simulation.map2origami[particle_id] = [nucleotide]
@@ -1075,6 +1202,7 @@ class Origami:
                 rigid_body.sim_particle_positions.append(base_nucleotide_list[0].coordinates["base"])
                 rigid_body.sim_particle_velocities.append(base_nucleotide_list[0].velocities["base"])
                 rigid_body.sim_particle_charges.append(0)
+                self.RB_simulation.particle_diameters.append(0.3)
 
                 # Update nucleotide base particle ids
                 for nucleotide in base_nucleotide_list:
@@ -1185,7 +1313,7 @@ class Origami:
         '''
         Prepare CG3B rigid body lj map
         '''
-        self.CG3B_simulation.lj_map = {'b-b': [], 'p-b': [], 'p-p': []}
+        self.CG3B_simulation.lj_map = {'b-b': [], 'p-b': [], 'p-p': [],'h-h': []}
 
         # Iterate over particle pairs
         for i in range(len(self.CG3B_simulation.particle_types)):
@@ -1209,7 +1337,7 @@ class Origami:
                    type_a_rb == type_b_rb and int(type_b_vh) in self.vh_neighbor_map[int(type_a_vh)]):
 
                     # Add interaction to list
-                    self.CG3B_simulation.lj_map['b-b'].append([particle_type_a, particle_type_b])
+                    self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
                 # 2. Add phosphate interactions between different rigid bodies
                 elif(type_a_atom == 'phosphate' and type_b_atom == 'phosphate' and
                      not type_a_rb == type_b_rb):
@@ -1250,6 +1378,7 @@ class Origami:
         self.CG3B_simulation.particle_moment_inertia = []
         self.CG3B_simulation.particle_type_ids       = []
         self.CG3B_simulation.particle_charges        = []
+        self.CG3B_simulation.particle_diameters      = []
 
         # Initialize number of particles
         self.CG3B_simulation.num_particles = 0
@@ -1303,6 +1432,7 @@ class Origami:
                         self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[phosphate_type]
                                                                       )
                         self.CG3B_simulation.particle_charges.append(-1)
+                        self.CG3B_simulation.particle_diameters.append(0.6)
 
                         # Update the map
                         self.CG3B_simulation.map2origami[particle_id] = [nucleotide]
@@ -1318,6 +1448,7 @@ class Origami:
                 self.CG3B_simulation.particle_moment_inertia.append(np.array([1.0, 1.0, 1.0]))
                 self.CG3B_simulation.particle_type_ids.append(self.CG3B_simulation.particle_dict[base_type])
                 self.CG3B_simulation.particle_charges.append(0)
+                self.CG3B_simulation.particle_diameters.append(0.3)
 
                 # Update nucleotide base particle ids
                 for nucleotide in base_nucleotide_list:
@@ -1705,7 +1836,7 @@ class Connection:
         3: long range
         '''
 
-        # Get key differences
+        # Get the current and neighbor keys
 
         # Vh difference
         vh_diff        = self.next_nucleotide.vh - self.current_nucleotide.vh
@@ -1729,9 +1860,13 @@ class Connection:
         self.distance  = origamisimtools.eular_distance(self.current_nucleotide.coordinates['phosphate'],
                                                         self.next_nucleotide.coordinates['phosphate'])
 
+        # Get origami object
+        origami = self.current_nucleotide.origami
+        
         if abs_vh_diff  == 0 and abs_idx_diff <= 1 and abs_direction_diff == 0:
             self.code = 1
-        elif abs_idx_diff == 0 and abs_direction_diff == 2 and self.distance < self. crossover_distance:
+        elif(abs_idx_diff == 0 and abs_direction_diff == 2 and
+              origami.is_crossover(self.current_nucleotide.key, self.next_nucleotide.key)):
             self.code = 2
         else:
             self.code = 3
@@ -2076,6 +2211,40 @@ class Simulation:
         # Scaling factors
         self.expansion_factor        = 1.0
 
+        # Volume parameters
+        self.box_volume              = None
+        self.particle_volume         = None
+        self.particle_density        = None
+        self.density_cutoff          = 0.1
+
+
+    def scale_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+        '''
+        Adaptive box scaling based on system dimensions
+        '''
+        # Get system dimensions
+        new_L = np.array(self.get_dimensions())
+
+        # Set a cuboid box
+        self.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
+
+
+    def get_particle_density(self):
+        '''
+        Determine particle density inside the simulation box
+        '''
+        
+        # Get box volume
+        self.box_volume = self.system.box.get_volume()
+
+        # Get particle volume
+        self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters))**3)
+
+        # Get particle density
+        self.particle_density = self.particle_volume/self.box_volume
+
+        return self.particle_density
+
     def read_sim_parameters(self, parameters):
         '''
         Set potential parameters
@@ -2087,18 +2256,6 @@ class Simulation:
                     self.sim_params[key]['k']  = parameters[key]['k']
                 if 'r0' in parameters[key]:
                     self.sim_params[key]['r0'] = parameters[key]['r0']
-
-    def catch_sim_error(self,err):
-        '''
-        Catch the simulation error and guide user appropriately
-        '''
-        message = err.args[0]
-        if message == 'Error computing cell list':
-            color_print('LJ box size is too small. Increase lj box size (e.g. -ljs 2.0)')
-        elif message == 'CUDA Error':
-            color_print('LJ box size is too big. Decrease lj box size (e.g. -ljs 1.1)')
-        elif message == 'scan failed to get memory buffer':
-            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
 
     def write_simulation_parameters(self,fname):
         '''
@@ -2154,7 +2311,7 @@ class Simulation:
         '''
         # Fix diameters for visualization
         for i in range(0, len(self.system.particles)):
-            self.system.particles[i].diameter = 0.8
+            self.system.particles[i].diameter = self.particle_diameters[i]
 
     def expand_box(self, scale=2.0):
         '''
@@ -2167,7 +2324,7 @@ class Simulation:
         new_box = data.boxdim(Lx=scale*old_Lx, Ly=scale*old_Ly, Lz=scale*old_Lz)
         self.system.box = new_box
 
-        color_print('New box dimensions are: %d-%d-%d' % (new_box.Lx, new_box.Ly, new_box.Lz))
+        color_print('New box dimensions are: %d-%d-%d nm' % (new_box.Lx, new_box.Ly, new_box.Lz))
 
     def expand_simulation(self, scale=2.0):
         '''
@@ -2332,7 +2489,7 @@ class Simulation:
             self.Ly = self.Lmax
             self.Lz = self.Lmax
 
-        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d nm' % (self.Lx, self.Ly, self.Lz))
 
     def update_box_dimensions(self, new_Lx, new_Ly, new_Lz):
         '''
@@ -2342,7 +2499,7 @@ class Simulation:
         new_box = data.boxdim(Lx=new_Lx, Ly=new_Ly, Lz=new_Lz)
         self.system.box = new_box
 
-        color_print('Box dimensions are: %d-%d-%d' % (self.Lx, self.Ly, self.Lz))
+        color_print('Box dimensions are: %d-%d-%d nm' % (new_Lx, new_Ly, new_Lz))
 
     def initialize_relax_md(self, gpu_id=0):
         '''
@@ -2529,6 +2686,34 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
+    def catch_sim_error(self,err):
+        '''
+        Catch the simulation error and guide user appropriately
+        '''
+        message = err.args[0]
+        if message == 'Error computing cell list':
+            color_print('RB LJ box size is too small. Increase RB lj box size (e.g. -rbljs 2.0)')
+        elif message == 'CUDA Error':
+            color_print('RB LJ box size is too big. Decrease RB lj box size (e.g. -rbljs 1.1)')
+        elif message == 'scan failed to get memory buffer':
+            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
+
+    def get_particle_density(self):
+        '''
+        Determine particle density inside the simulation box
+        '''
+        
+        # Get box volume
+        self.box_volume = self.system.box.get_volume()
+
+        # Get particle volume
+        self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters[len(self.rigid_bodies)+1:]))**3)
+
+        # Get particle density
+        self.particle_density = self.particle_volume/self.box_volume
+
+        return self.particle_density
+
     def update_sim_parameters(self, parameters):
         '''
         Update sim parameters from parameters dictionary
@@ -2650,7 +2835,7 @@ class RigidBodySimulation(Simulation):
             self.read_distances()
             self.get_min_max_interbody_distances()
 
-            color_print('Current min interbody distance is %.1f' % (self.min_interbody_distance))
+            color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
 
             # If minimum interbody distance is smaller than the cutoff value, quit
             if self.min_interbody_distance < bond_tolerance:
@@ -2882,16 +3067,6 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_lj.disable()
 
-    def set_particle_diameter(self):
-        '''
-        Particle diameters for visualization
-        '''
-
-        for i in range(0, self.num_rigid_bodies):
-            self.system.particles[i].diameter = 2.0
-        for i in range(self.num_rigid_bodies, len(self.system.particles)):
-            self.system.particles[i].diameter = 0.8
-
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Set harmonic bonds
@@ -2921,8 +3096,16 @@ class RigidBodySimulation(Simulation):
         Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
 
+        # Get partcile density
+        particle_density = self.get_particle_density()
+
+        color_print('Particle density is %.2f'%(particle_density))
+
         # Set neighbor list
-        self.nl_lj = md.nlist.stencil()
+        if particle_density > self.density_cutoff:
+            self.nl_lj = md.nlist.stencil()
+        else:
+            self.nl_lj = md.nlist.tree()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -2987,8 +3170,16 @@ class RigidBodySimulation(Simulation):
 
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
+        # Get partcile density
+        particle_density = self.get_particle_density()
+
+        color_print('Particle density is %.2f'%(particle_density))
+
         # Set neighbor list
-        self.nl_gauss    = md.nlist.stencil()
+        if particle_density > self.density_cutoff:
+            self.nl_gauss = md.nlist.stencil()
+        else:
+            self.nl_gauss = md.nlist.tree()
 
         # Save sigma value
         self.gauss_sigma   = sigma
@@ -3068,21 +3259,34 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},  # Original k:1000
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},   # Original k:1000
                            'p-p-cross': {'k': 100, 'r0': 0.745},    # Original k:100
                            'p-p-soft': {'k': 100, 'r0': 0.745},     # Original k:100
                            'p-b': {'k': 1000, 'r0': 1.125},
                            'b-b': {'k': 1000, 'r0': 0.34},
 
-                           'axis-angle': {'k': 1000, 'r0': np.pi},
-                           'p-b-p-angle': {'k': 1000, 'r0': np.pi},
+                           'axis-angle': {'k': 1000, 'r0': np.pi}, 
+                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180}, # Original r0: np.pi 
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 10, 'r0': 34.3*np.pi/180},  # Original k:1000
+                           'backbone-dihedral': {'k': 1, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 3.0},
-                           'lj-p-p': {'k': 1.0, 'r0': 1.0},
-                           'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+                           'lj-helix': {'k': 1.0, 'r0': 3.00},
+                           'lj-p-p': {'k': 1.0,   'r0': 0.6 },
+                           'lj-p-b': {'k': 1.0,   'r0': 0.47},
+                           'lj-b-b': {'k': 1.0,   'r0': 0.34}}
+
+    def catch_sim_error(self,err):
+        '''
+        Catch the simulation error and guide user appropriately
+        '''
+        message = err.args[0]
+        if message == 'Error computing cell list':
+            color_print('CG LJ box size is too small. Increase CGlj box size (e.g. -cgljs 2.0)')
+        elif message == 'CUDA Error':
+            color_print('CG LJ box size is too big. Decrease CG lj box size (e.g. -cgljs 1.1)')
+        elif message == 'scan failed to get memory buffer':
+            color_print('Hoomd is built against CUDA version 9.x. In order not to see this error, compile hoomd againds CUDA version 8.0')
 
     def update_sim_parameters(self, parameters):
         '''
@@ -3129,10 +3333,14 @@ class CG3BodySimulation(Simulation):
                                            dihedral_types=['backbone-dihedral']
                                            )
 
-    def single_step_protocol(self, simulation_steps=1e6):
+    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, simulation_steps=1e6):
         '''
         Simple folding protocol
         '''
+
+        # Set box size
+        self.scale_box_adaptively(box_scale, buffer_distance)
+
         try:
             self.enable_harmonic_dihedrals()
             self.set_langevin_simulation_settings(time_step=0.0001)
@@ -3143,10 +3351,17 @@ class CG3BodySimulation(Simulation):
             # Catch error
             self.catch_sim_error(err)
 
-    def multi_step_protocol(self, num_steps=5, simulation_steps=1e5, final_steps=1e7):
+    def multi_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=2, simulation_steps=1e5, final_steps=1e7):
         '''
         Protocol that facilititates quick observation of bending
         '''
+
+        # Set box size
+        self.scale_box_adaptively(box_scale, buffer_distance)
+
+        # Set dihedral spring constant rigid
+        self.update_harmonic_dihedrals(spring_constant=1000)
+
         try:
             for i in range(num_steps):
                 # 1. Disable harmonic dihedrals
@@ -3156,6 +3371,9 @@ class CG3BodySimulation(Simulation):
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
                 # 2. Enable harmonic dihedrals without crossover particles
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
@@ -3163,12 +3381,21 @@ class CG3BodySimulation(Simulation):
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
 
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
                 # 3.Run with harmonic dihedrals including crossover particles
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
                 self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+
+                # Update box size
+                self.scale_box_adaptively(box_scale, buffer_distance)
+
+            # Restore the dihedral parameters
+            self.params_to_harmonic_dihedrals()
 
             # Finally go for a longer run
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
@@ -3200,17 +3427,18 @@ class CG3BodySimulation(Simulation):
         '''
 
         # Set neighbor list
-
         self.nl_lj = md.nlist.stencil()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
-                           'b-b': self.sim_params['lj-helix']['r0'],
-                           'p-b': self.sim_params['lj-p-b']['r0']}
+                           'h-h': self.sim_params['lj-helix']['r0'],
+                           'p-b': self.sim_params['lj-p-b']['r0'],
+                           'b-b': self.sim_params['lj-b-b']['r0']}
 
         self.lj_epsilon = {'p-p': self.sim_params['lj-p-p']['k'],
-                           'b-b': self.sim_params['lj-helix']['k'],
-                           'p-b': self.sim_params['lj-p-b']['k']}
+                           'h-h': self.sim_params['lj-helix']['k'],
+                           'p-b': self.sim_params['lj-p-b']['k'],
+                           'b-b': self.sim_params['lj-b-b']['k']}
 
         # Maximum sigma value in the system
         max_sigma = max(self.lj_sigma.values())
@@ -3230,16 +3458,21 @@ class CG3BodySimulation(Simulation):
                                              r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
 
         # 2. Set inter-helical lj parameters
-        for type_a, type_b in self.lj_map['b-b']:
-            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['b-b'],
-                                             sigma=self.lj_sigma['b-b'],
-                                             r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
+        for type_a, type_b in self.lj_map['h-h']:
+            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['h-h'],
+                                             sigma=self.lj_sigma['h-h'],
+                                             r_cut=self.lj_sigma['h-h']*2.0**(1.0/6))
 
         # 3. Set base-phosphate lj parameters
         for type_a, type_b in self.lj_map['p-b']:
             self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['p-b'],
                                              sigma=self.lj_sigma['p-b'],
                                              r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
+        # 4. Set base-base lj parameters
+        for type_a, type_b in self.lj_map['b-b']:
+            self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon['b-b'],
+                                             sigma=self.lj_sigma['b-b'],
+                                             r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
 
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
@@ -3414,9 +3647,12 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",  "--boxscale", type=float, help="Box scale",              default=50)
-    parser.add_argument("-ljs", "--ljscale",  type=float, help="LJ box scale",           default=1.5)
-    parser.add_argument("-ljb", "--ljbuffer", type=float, help="LJ box buffer distance", default=10.0)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=50)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=1.5)
+    parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
+
+    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=1.2)
+    parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
 
@@ -3444,6 +3680,8 @@ def main():
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e7)
 
+    parser.add_argument("-circularize",   "--circularize",  action='store_true',
+                        help="Circularize scaffolds prior to simulation")
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
 
@@ -3460,8 +3698,11 @@ def main():
     output_directory     = args.output
 
     box_scale            = args.boxscale
-    lj_box_scale         = args.ljscale
-    lj_buffer_distance   = args.ljbuffer
+    rb_lj_box_scale      = args.rbljscale
+    rb_lj_buffer_distance= args.rbljbuffer
+
+    cg_lj_box_scale      = args.cgljscale
+    cg_lj_buffer_distance= args.cgljbuffer
 
     gpu_id               = args.gpu
 
@@ -3479,25 +3720,30 @@ def main():
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
     cg3b_restart         = args.restartcg
 
+    circularize          = args.circularize
+
     # Prepare args dict
-    args_dict = {'input':    args.input,
-                 'output':   args.output,
-                 'boxscale': args.boxscale,
-                 'ljscale':  args.ljscale,
-                 'ljbuffer': args.ljbuffer,
-                 'gpu':      args.gpu,
-                 'rb':       args.rb,
-                 'rbnitr':   args.rbnitr,
-                 'rbnsteps': args.rbnsteps,
-                 'rbfsteps': args.rbfsteps,
-                 'rbcutoff': args.rbcutoff,
-                 'rbparams': args.rbparams,
-                 'cg':       args.cg,
-                 'cgnitr':   args.cgnitr,
-                 'cgnsteps': args.cgnsteps,
-                 'cgfsteps': args.cgfsteps,
-                 'cgparams': args.cgparams,
-                 'restartcg':args.restartcg
+    args_dict = {'input':      args.input,
+                 'output':     args.output,
+                 'boxscale':   args.boxscale,
+                 'rbljscale':  args.rbljscale,
+                 'rbljbuffer': args.rbljbuffer,
+                 'cgljscale':  args.cgljscale,
+                 'cgljbuffer': args.cgljbuffer,
+                 'gpu':        args.gpu,
+                 'rb':         args.rb,
+                 'rbnitr':     args.rbnitr,
+                 'rbnsteps':   args.rbnsteps,
+                 'rbfsteps':   args.rbfsteps,
+                 'rbcutoff':   args.rbcutoff,
+                 'rbparams':   args.rbparams,
+                 'cg':         args.cg,
+                 'cgnitr':     args.cgnitr,
+                 'cgnsteps':   args.cgnsteps,
+                 'cgfsteps':   args.cgfsteps,
+                 'cgparams':   args.cgparams,
+                 'restartcg':  args.restartcg,
+                 'circularize':args.circularize
                  }
 
     # Check if input file exists
@@ -3514,8 +3760,16 @@ def main():
     # Parse the structure for simulation
     new_origami      = Origami()
     new_origami.part = doc.activePart()
+
     new_origami.set_output_directory(input_filename, output_directory)
     new_origami.get_oligos()
+    new_origami.set_circularize(circularize)
+    new_origami.get_scaffolds()
+
+    # Circularize scaffolds if the circulazation is turned on
+    if circularize:
+        new_origami.circularize_scaffolds()
+
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
     new_origami.incorporate_skips()
@@ -3596,8 +3850,9 @@ def main():
 
         # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
-            RB_simulation.multi_body_protocol(box_scale=lj_box_scale,
-                                              buffer_distance=lj_buffer_distance,
+            RB_simulation.get_particle_density()
+            RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
+                                              buffer_distance=rb_lj_buffer_distance,
                                               num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
                                               simulation_steps=rb_nsteps, final_steps=rb_fsteps)
@@ -3633,12 +3888,8 @@ def main():
         CG3B_simulation.initialize_particles()
         CG3B_simulation.make_init_gsd(CG3B_init_filename)
 
-    # Set box dimensions
+    # Center particles
     CG3B_simulation.center_particles()
-
-    # Set a cuboid wall
-    new_L = np.array(CG3B_simulation.get_dimensions())
-    CG3B_simulation.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
@@ -3661,10 +3912,15 @@ def main():
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_protocol(num_steps=cg3b_nitr, simulation_steps=cg3b_nsteps, final_steps=cg3b_fsteps)
+        CG3B_simulation.multi_step_protocol(box_scale=cg_lj_box_scale,
+                                            buffer_distance=cg_lj_buffer_distance,
+                                            num_steps=cg3b_nitr,
+                                            simulation_steps=cg3b_nsteps,
+                                            final_steps=cg3b_fsteps)
     else:
-        CG3B_simulation.single_step_protocol(simulation_steps=cg3b_fsteps)
-
+        CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
+                                             buffer_distance=cg_lj_buffer_distance,
+                                             simulation_steps=cg3b_fsteps)
 
 if __name__ == "__main__":
     main()
