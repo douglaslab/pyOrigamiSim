@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 import glob
+import datetime
 
 from cadnano.document import Document
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
@@ -2221,7 +2222,12 @@ class Simulation:
         self.logger                  = None
         self.imd                     = None
 
-        # XML variables
+    def set_wall_time(self, wall_time=0.5):
+        '''
+        Set wall time
+        '''
+        current_seconds = datetime.datetime.timestamp(datetime.datetime.now())
+        os.environ['HOOMD_WALLTIME_STOP'] = "%f" % (current_seconds+wall_time*3600)
 
     def make_init_xml(self, init_xml_file):
         '''
@@ -2229,11 +2235,11 @@ class Simulation:
         '''
         self.xml = deprecated.dump.xml(group=group.all(), filename=init_xml_file, vis=True)
 
-    def set_imd(self, imd_port=54321, imd_rate=1000, imd_period=1):
+    def set_imd(self, imd_port=10000, imd_rate=1000, imd_period=1, imd_pause=False):
         '''
         Set IMD connection for realtime VMD visualization
         '''
-        self.imd = analyze.imd(port=imd_port, rate=imd_rate, period=imd_period)
+        self.imd = analyze.imd(port=imd_port, rate=imd_rate, period=imd_period, pause=imd_pause)
 
     def enable_imd(self):
         '''
@@ -2602,10 +2608,10 @@ class Simulation:
             self.system.dihedrals.add(bond_type, particle_id_1, particle_id_2, particle_id_3, particle_id_4)
 
     def run(self, num_steps=1e5):
-        run(num_steps)
+        run(num_steps, limit_multiple=1e4)
 
     def run_upto(self, num_steps=1e5):
-        run_upto(num_steps, limit_multiple=10000)
+        run_upto(num_steps, limit_multiple=1e4)
 
     def read_gsd(self):
         '''
@@ -2697,17 +2703,19 @@ class Simulation:
                                      overwrite=overwrite_movie)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all particles
         self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
+
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all the particles
         self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
+
         self.langevin.disable()
 
 
@@ -3262,7 +3270,8 @@ class RigidBodySimulation(Simulation):
         self.lj_potential.disable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3273,14 +3282,15 @@ class RigidBodySimulation(Simulation):
         # Get the non-rigid particle group
         self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
 
-        self.combined_group = group.union('combined', self.rigid, self.non_rigid)
+        self.combined_group = group.union('combined_nvt', self.rigid, self.non_rigid)
 
         self.nvt = md.integrate.nvt(group=self.combined_group, kT=kT, tau=1.0)
 
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3291,7 +3301,7 @@ class RigidBodySimulation(Simulation):
         # Get the non-rigid particle group
         self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
 
-        self.combined_group = group.union('combined', self.rigid, self.non_rigid)
+        self.combined_group = group.union('combined_langevin', self.rigid, self.non_rigid)
 
         self.langevin = md.integrate.langevin(group=self.combined_group, kT=kT, seed=rand_seed)
 
@@ -3612,31 +3622,33 @@ class CG3BodySimulation(Simulation):
         self.dtable.enable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
-        self.nvt = md.integrate.mode_standard(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
         else:
             # Crossover group
-            self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
+            self.cross_group = group.tag_list(name='cross_nvt', tags=self.crossover_particles)
 
             # Get the non-rigid particle group
-            self.final_group  = group.difference('nocross', a=group.all(), b=self.cross_group)
+            self.final_group  = group.difference('nocross_nvt', a=group.all(), b=self.cross_group)
 
         self.nvt = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
-        self.langevin = md.integrate.mode_standard(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
         else:
             # Crossover group
-            self.cross_group = group.tag_list(name='cross', tags=self.crossover_particles)
+            self.cross_group = group.tag_list(name='cross_langevin', tags=self.crossover_particles)
 
             # Get the non-rigid particle group
-            self.final_group = group.difference('nocross', a=group.all(), b=self.cross_group)
+            self.final_group = group.difference('nocross_langevin', a=group.all(), b=self.cross_group)
 
         self.langevin = md.integrate.langevin(group=self.final_group, kT=kT, seed=rand_seed)
         self.langevin.disable()
@@ -3700,6 +3712,10 @@ def main():
     parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
+    parser.add_argument("-vmd",   "--vmd",  action='store_true',
+                        help="Make IMD connection with VMD")
+
+    parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
 
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
                         help="Rigidbody simulation protocol")
@@ -3713,6 +3729,7 @@ def main():
                         help="Number of steps for each iteration of RB multistep protocol", default=1e5)
     parser.add_argument("-rbfsteps", "--rbfsteps", type=int,
                         help="Final number of steps for the RB multistep protocol", default=1e5)
+    parser.add_argument("-rbport", "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
 
     parser.add_argument("-cg",  "--cg",       type=str, choices=['multi', 'single'], default='multi',
                         help="Coarse grain simulation protocol")
@@ -3724,6 +3741,8 @@ def main():
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e7)
+    parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
+                        default=20000)
 
     parser.add_argument("-circularize",   "--circularize",  action='store_true',
                         help="Circularize scaffolds prior to simulation")
@@ -3741,14 +3760,15 @@ def main():
     input_filename       = args.input
     output_directory     = args.output
 
-    box_scale            = args.boxscale
-    rb_lj_box_scale      = args.rbljscale
+    box_scale             = args.boxscale
+    rb_lj_box_scale       = args.rbljscale
     rb_lj_buffer_distance = args.rbljbuffer
 
-    cg_lj_box_scale      = args.cgljscale
+    cg_lj_box_scale       = args.cgljscale
     cg_lj_buffer_distance = args.cgljbuffer
 
     gpu_id               = args.gpu
+    vmd_on               = args.vmd
 
     rb_protocol          = args.rb
     rb_nitr              = args.rbnitr
@@ -3756,6 +3776,7 @@ def main():
     rb_fsteps            = args.rbfsteps
     rb_interbody_cutoff  = args.rbcutoff
     rb_sim_parameters    = parse_sim_parameters(args.rbparams)
+    rb_port              = args.rbport
 
     cg3b_protocol        = args.cg
     cg3b_nitr            = args.cgnitr
@@ -3763,6 +3784,7 @@ def main():
     cg3b_fsteps          = args.cgfsteps
     cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
     cg3b_restart         = args.restartcg
+    cg3b_port            = args.cgport
 
     circularize          = args.circularize
 
@@ -3775,6 +3797,7 @@ def main():
                  'cgljscale':  args.cgljscale,
                  'cgljbuffer': args.cgljbuffer,
                  'gpu':        args.gpu,
+                 'vmd':        args.vmd,
                  'rb':         args.rb,
                  'rbnitr':     args.rbnitr,
                  'rbnsteps':   args.rbnsteps,
@@ -3787,7 +3810,9 @@ def main():
                  'cgfsteps':   args.cgfsteps,
                  'cgparams':   args.cgparams,
                  'restartcg':  args.restartcg,
-                 'circularize': args.circularize
+                 'circularize': args.circularize,
+                 'rbport':      args.rbport,
+                 'cgport':      args.cgport
                  }
 
     # Check if input file exists
@@ -3863,6 +3888,7 @@ def main():
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
     RB_simulation.origami = new_origami
+    RB_simulation.set_wall_time(0.05)
     RB_simulation.determine_box_dimensions(box_scale)
     RB_simulation.set_box_dimensions()
     RB_simulation.initialize_relax_md(gpu_id)
@@ -3900,7 +3926,8 @@ def main():
         RB_simulation.set_logger(RB_log_filename)
 
         # Set IMD
-        RB_simulation.set_imd()
+        if vmd_on:
+            RB_simulation.set_imd(imd_port=rb_port)
 
         # Write init xml
         RB_simulation.make_init_xml(RB_init_xml)
@@ -3921,7 +3948,8 @@ def main():
         RB_simulation.disable_logger()
 
         # Disable IMD
-        RB_simulation.disable_imd()
+        if vmd_on:
+            RB_simulation.disable_imd()
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
@@ -3978,7 +4006,8 @@ def main():
     CG3B_simulation.set_logger(CG3B_log_filename)
 
     # Set IMD
-    CG3B_simulation.set_imd()
+    if vmd_on:
+        CG3B_simulation.set_imd(imd_port=cg3b_port)
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
@@ -3991,6 +4020,13 @@ def main():
         CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
                                              buffer_distance=cg_lj_buffer_distance,
                                              simulation_steps=cg3b_fsteps)
+
+    # Disable logger
+    CG3B_simulation.disable_logger()
+
+    # Disable IMD
+    if vmd_on:
+        CG3B_simulation.disable_imd()
 
 
 if __name__ == "__main__":
