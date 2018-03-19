@@ -3478,7 +3478,12 @@ class CG3BodySimulation(Simulation):
                         'mol addrep top',
                         'mol representation VDW 1.4 12',
                         'mol color ColorID 7',
-                        'mol selection all',
+                        'mol selection {name "phosphate.*"}',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation VDW 1.4 12',
+                        'mol color ColorID 9',
+                        'mol selection {name "base.*"}',
                         'mol material Opaque',
                         'mol addrep top'
                         ]
