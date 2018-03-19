@@ -13,6 +13,7 @@ import os
 import sys
 import glob
 import datetime
+import subprocess
 
 from cadnano.document import Document
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
@@ -2222,6 +2223,35 @@ class Simulation:
         self.logger                  = None
         self.imd                     = None
 
+        # Integrator parameters
+        self.mode_standard           = None
+        self.nvt                     = None
+        self.langevin                = None
+
+    def start_vmd(self, start_file=None):
+        '''
+        Start VMD on command line with a start file
+        '''
+        try:
+            self.vmd_pipe = subprocess.Popen(["vmd", "-dispdev", "win",
+                                              "-hoomd", self.init_xml_file,
+                                              "-e", self.init_vmd_file,
+                                              "&"])
+            if self.vmd_pipe.returncode is None:
+                print("Process is not terminated", file=sys.stderr)
+            elif self.vmd_pipe.returncode < 0:
+                print("Child was terminated by signal %d" % (-self.vmd_pipe.returncode), file=sys.stderr)
+            else:
+                print("Child returned %d" % (self.vmd_pipe.returncode), file=sys.stderr)
+        except OSError as e:
+            sys.exit("Execution failed: %s" % (e))
+
+    def kill_vmd(self):
+        '''
+        Kill VMD
+        '''
+        self.vmd_pipe.kill()
+
     def set_wall_time(self, wall_time=0.5):
         '''
         Set wall time
@@ -2233,12 +2263,20 @@ class Simulation:
         '''
         Write xml init for VMD IMD connection
         '''
+        # Set init xml file
+        self.init_xml_file = init_xml_file
+
+        # Write the init xml file
         self.xml = deprecated.dump.xml(group=group.all(), filename=init_xml_file, vis=True)
 
     def set_imd(self, imd_port=10000, imd_rate=1000, imd_period=1, imd_pause=False):
         '''
         Set IMD connection for realtime VMD visualization
         '''
+        # Save the port id
+        self.imd_port = imd_port
+
+        # Set imd connection
         self.imd = analyze.imd(port=imd_port, rate=imd_rate, period=imd_period, pause=imd_pause)
 
     def enable_imd(self):
@@ -2553,11 +2591,27 @@ class Simulation:
 
         color_print('Box dimensions are: %d-%d-%d nm' % (new_Lx, new_Ly, new_Lz))
 
-    def initialize_relax_md(self, gpu_id=0):
+    def initialize_relax_md(self, gpu_id=0, force_cpu=False, verbose_level=10, verbose_output=None):
         '''
         Initialize relaxation protocol
         '''
-        context.initialize("--mode=gpu --gpu=%d" % (gpu_id))
+        # CPU/GPU Mode
+        sim_mode = "--mode=gpu --gpu=%d" % (gpu_id)
+        if force_cpu:
+            sim_mode = "--mode=cpu"
+
+        # Verbose level
+        sim_verbose = "--notice-level=%d" % (verbose_level)
+
+        # Verbose output
+        sim_message = ""
+        if verbose_level == 0:
+            sim_verbose = "--notice-level=%d" % (1)
+            sim_message = "--msg-file=%s" % (verbose_output)
+
+        # Final parameter list
+        sim_init = sim_mode + ' ' + sim_verbose + ' ' + sim_message
+        context.initialize(sim_init)
 
     def reinitialize_relax_md(self):
         '''
@@ -2703,18 +2757,26 @@ class Simulation:
                                      overwrite=overwrite_movie)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         # Get all particles
-        self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
+        if self.nvt is None:
+            self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
 
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         # Get all the particles
-        self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
+        if self.langevin is None:
+            self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
 
         self.langevin.disable()
 
@@ -2739,6 +2801,50 @@ class RigidBodySimulation(Simulation):
                            'lj-b-b': {'k': 1.0, 'r0': 1.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+
+    def make_init_vmd(self, init_vmd_file, imd_port):
+        '''
+        Write vmd initialization Tcl script
+        '''
+        # Store init vmd file
+        self.init_vmd_file = init_vmd_file
+
+        # Open file and write vmd commands
+        f = open(init_vmd_file, 'w')
+
+        # VMD Tcl lines
+        vmd_commands = ['imd connect localhost %d' % (imd_port),
+                        'display resize 800 600',
+                        'color Display Background white',
+                        'mol delrep 0 top',
+                        'mol representation QuickSurf 1.2 0.5 0.5 High',
+                        'mol color ColorID 10',
+                        'mol selection {name phosphate}',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation Bonds 0.1 12',
+                        'mol color ColorID 1',
+                        'mol selection {name phosphate or name base}',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation VDW 1.4 12',
+                        'mol color ColorID 7',
+                        'mol selection {name phosphate}',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation VDW 1.4 12',
+                        'mol color ColorID 9',
+                        'mol selection {name base}',
+                        'mol material Opaque',
+                        'mol addrep top'
+                        ]
+
+        # Write vmd commands
+        for command in vmd_commands:
+            f.write(command+"\n")
+
+        # Close the file
+        f.close()
 
     def catch_sim_error(self, err):
         '''
@@ -2809,6 +2915,7 @@ class RigidBodySimulation(Simulation):
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.set_langevin_simulation_settings(time_step=0.0001)
 
+        color_print('RB SINGLE-BODY PROTOCOL')
         # Exception handling
         try:
             # 1, Set gaussian potentials
@@ -2861,6 +2968,7 @@ class RigidBodySimulation(Simulation):
         # Add sphere wall
         self.add_sphere_wall(radius=1.2*self.sphere_maximum_radius)
 
+        color_print('RB MULTI-BODY PROTOCOL')
         # Step1. Start the RB simulation : Expand the system
         self.set_harmonic_bonds(soft_spring_constant=100.0)
         self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.sphere_maximum_radius)
@@ -2884,6 +2992,7 @@ class RigidBodySimulation(Simulation):
         self.optim_radius_list      = np.linspace(self.sphere_maximum_radius, 0, num_steps+2)
         self.optim_nn_distance_list = np.linspace(self.sphere_nn_distance, 0, num_steps+2)
 
+        color_print('RB COMPACTION STARTS')
         # Step3. Iterative folding
         for i in range(num_steps):
 
@@ -2935,6 +3044,7 @@ class RigidBodySimulation(Simulation):
         # Set error handling for CUDA memory and particle escaping box
         try:
             # 1. Set gaussian potentials
+            color_print('RB GAUSS POTENTIALS ON')
             self.set_gauss_potentials(epsilon=1000.0)
 
             # Do a final run
@@ -2944,6 +3054,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # 2. Turn lj potentials on
+            color_print('RB LJ POTENTIALS ON')
             self.set_lj_potentials()
 
             # Keep the LJ 1% as strong for start
@@ -3270,8 +3381,10 @@ class RigidBodySimulation(Simulation):
         self.lj_potential.disable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3284,13 +3397,17 @@ class RigidBodySimulation(Simulation):
 
         self.combined_group = group.union('combined_nvt', self.rigid, self.non_rigid)
 
-        self.nvt = md.integrate.nvt(group=self.combined_group, kT=kT, tau=1.0)
+        if self.nvt is None:
+            self.nvt = md.integrate.nvt(group=self.combined_group, kT=kT, tau=1.0)
 
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3303,7 +3420,8 @@ class RigidBodySimulation(Simulation):
 
         self.combined_group = group.union('combined_langevin', self.rigid, self.non_rigid)
 
-        self.langevin = md.integrate.langevin(group=self.combined_group, kT=kT, seed=rand_seed)
+        if self.langevin is None:
+            self.langevin = md.integrate.langevin(group=self.combined_group, kT=kT, seed=rand_seed)
 
         self.langevin.disable()
 
@@ -3333,6 +3451,44 @@ class CG3BodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0,   'r0': 0.6},
                            'lj-p-b': {'k': 1.0,   'r0': 0.47},
                            'lj-b-b': {'k': 1.0,   'r0': 0.34}}
+
+        # Integrator parameters
+        self.nvt = {True: None, False: None}
+        self.langevin = {True: None, False: None}
+
+    def make_init_vmd(self, init_vmd_file, imd_port):
+        '''
+        Write vmd initialization Tcl script
+        '''
+        # Store init vmd file
+        self.init_vmd_file = init_vmd_file
+
+        # Open file and write vmd commands
+        f = open(init_vmd_file, 'w')
+
+        # VMD Tcl lines
+        vmd_commands = ['imd connect localhost %d' % (imd_port),
+                        'display resize 800 600',
+                        'color Display Background white',
+                        'mol delrep 0 top',
+                        'mol representation Bonds 0.1 12',
+                        'mol color ColorID 1',
+                        'mol selection all',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation VDW 1.4 12',
+                        'mol color ColorID 7',
+                        'mol selection all',
+                        'mol material Opaque',
+                        'mol addrep top'
+                        ]
+
+        # Write vmd commands
+        for command in vmd_commands:
+            f.write(command+"\n")
+
+        # Close the file
+        f.close()
 
     def catch_sim_error(self, err):
         '''
@@ -3400,12 +3556,14 @@ class CG3BodySimulation(Simulation):
         # Set box size
         self.scale_box_adaptively(box_scale, buffer_distance)
 
+        color_print('CG3B SINGLE-STEP PROTOCOL')
         try:
             self.enable_harmonic_dihedrals()
             self.set_langevin_simulation_settings(time_step=0.0001)
             self.set_nvt_simulation_settings(time_step=0.0001)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
+                                           include_crossover=True)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3419,40 +3577,49 @@ class CG3BodySimulation(Simulation):
         # Set box size
         self.scale_box_adaptively(box_scale, buffer_distance)
 
+        color_print('CG3B MULTI-STEP PROTOCOL')
         try:
             for i in range(num_steps):
                 # 1. Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS OFF-CROSSOVERS ON' % (i+1))
                 self.disable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
+                                               include_crossover=True)
 
                 # Update box size
                 self.scale_box_adaptively(box_scale, buffer_distance)
 
                 # 2. Enable harmonic dihedrals without crossover particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS OFF' % (i+1))
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
+                                               include_crossover=False)
 
                 # Update box size
                 self.scale_box_adaptively(box_scale, buffer_distance)
 
                 # 3.Run with harmonic dihedrals including crossover particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
                 self.enable_harmonic_dihedrals()
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
+                                               include_crossover=True)
 
                 # Update box size
                 self.scale_box_adaptively(box_scale, buffer_distance)
 
             # Finally go for a longer run
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps)
+            color_print('CG3B FINAL LONG STEP')
+            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps,
+                                           include_crossover=True)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3622,8 +3789,10 @@ class CG3BodySimulation(Simulation):
         self.dtable.enable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
-
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3634,12 +3803,17 @@ class CG3BodySimulation(Simulation):
             # Get the non-rigid particle group
             self.final_group  = group.difference('nocross_nvt', a=group.all(), b=self.cross_group)
 
-        self.nvt = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
-        self.nvt.disable()
+        # Set the integrator
+        if self.nvt[include_crossover] is None:
+            self.nvt[include_crossover] = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
+
+        self.nvt[include_crossover].disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
-
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        if self.mode_standard is None:
+            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        else:
+            self.mode_standard.set_params(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3650,8 +3824,50 @@ class CG3BodySimulation(Simulation):
             # Get the non-rigid particle group
             self.final_group = group.difference('nocross_langevin', a=group.all(), b=self.cross_group)
 
-        self.langevin = md.integrate.langevin(group=self.final_group, kT=kT, seed=rand_seed)
-        self.langevin.disable()
+        # Set the integrator
+        if self.langevin[include_crossover] is None:
+            self.langevin[include_crossover] = md.integrate.langevin(group=self.final_group, kT=kT, seed=rand_seed)
+
+        self.langevin[include_crossover].disable()
+
+    def folding_protocol_run_upto(self, nvt_steps=1e6, langevin_steps=1e6, include_crossover=False):
+        '''
+        Folding protocol run upto
+        '''
+
+        # 1. Use nvt integrator
+        if nvt_steps:
+            self.num_steps += nvt_steps
+
+            self.nvt[include_crossover].enable()
+            run_upto(self.num_steps)
+            self.nvt[include_crossover].disable()
+
+        # 2. Use langevin integrator
+        if langevin_steps:
+            self.num_steps += langevin_steps
+
+            self.langevin[include_crossover].enable()
+            run_upto(self.num_steps)
+            self.langevin[include_crossover].disable()
+
+    def folding_protocol_run(self, nvt_steps=1e6, langevin_steps=1e6, include_crossover=False):
+        '''
+        Folding protocol run upto
+        '''
+
+        # 1. Use nvt integrator
+        if nvt_steps:
+            self.nvt[include_crossover].enable()
+            run(nvt_steps)
+            self.nvt[include_crossover].disable()
+
+        # 2. Use langevin integrator
+        if langevin_steps:
+
+            self.langevin[include_crossover].enable()
+            run(langevin_steps)
+            self.langevin[include_crossover].disable()
 
 
 def parse_sim_parameters(parameter_input):
@@ -3712,10 +3928,11 @@ def main():
     parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
-    parser.add_argument("-vmd",   "--vmd",  action='store_true',
-                        help="Make IMD connection with VMD")
+    parser.add_argument("-cpu", "--cpu", action='store_true', help="For the simulation on CPU")
+    parser.add_argument("-vmd", "--vmd",  action='store_true', help="Make IMD connection with VMD")
 
-    parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
+    parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=0.5)
+    parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=1)
 
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
                         help="Rigidbody simulation protocol")
@@ -3742,7 +3959,7 @@ def main():
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e7)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
-                        default=20000)
+                        default=11000)
 
     parser.add_argument("-circularize",   "--circularize",  action='store_true',
                         help="Circularize scaffolds prior to simulation")
@@ -3767,8 +3984,11 @@ def main():
     cg_lj_box_scale       = args.cgljscale
     cg_lj_buffer_distance = args.cgljbuffer
 
+    verbose_level        = args.verbose
+    force_cpu            = args.cpu
     gpu_id               = args.gpu
     vmd_on               = args.vmd
+    max_hours            = args.maxhours
 
     rb_protocol          = args.rb
     rb_nitr              = args.rbnitr
@@ -3797,7 +4017,9 @@ def main():
                  'cgljscale':  args.cgljscale,
                  'cgljbuffer': args.cgljbuffer,
                  'gpu':        args.gpu,
+                 'cpu':        args.cpu,
                  'vmd':        args.vmd,
+                 'maxhours':   args.maxhours,
                  'rb':         args.rb,
                  'rbnitr':     args.rbnitr,
                  'rbnsteps':   args.rbnsteps,
@@ -3859,13 +4081,16 @@ def main():
     root, ext       = os.path.splitext(tail)
 
     # Simulation output files
+    message_output       = new_origami.output_directory+'/'+root+'_messages.txt'
     RB_init_xml          = new_origami.output_directory+'/'+root+'_RB_init.xml'
+    RB_init_vmd          = new_origami.output_directory+'/'+root+'_RB_vmd.init'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
     RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
     RB_log_filename      = new_origami.output_directory+'/'+root+'_RB.log'
 
     CG3B_init_xml          = new_origami.output_directory+'/'+root+'_CG3B_init.xml'
+    CG3B_init_vmd          = new_origami.output_directory+'/'+root+'_CG3B_vmd.init'
     CG3B_init_gsd          = new_origami.output_directory+'/'+root+'_CG3B_init.gsd'
     CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
@@ -3888,10 +4113,10 @@ def main():
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
     RB_simulation.origami = new_origami
-    RB_simulation.set_wall_time(0.05)
+    RB_simulation.set_wall_time(max_hours)
     RB_simulation.determine_box_dimensions(box_scale)
     RB_simulation.set_box_dimensions()
-    RB_simulation.initialize_relax_md(gpu_id)
+    RB_simulation.initialize_relax_md(gpu_id, force_cpu, verbose_level, message_output)
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.estimate_spherical_proj_params()
@@ -3928,9 +4153,12 @@ def main():
         # Set IMD
         if vmd_on:
             RB_simulation.set_imd(imd_port=rb_port)
-
-        # Write init xml
-        RB_simulation.make_init_xml(RB_init_xml)
+            # Write init xml
+            RB_simulation.make_init_xml(RB_init_xml)
+            # Write VMD init
+            RB_simulation.make_init_vmd(RB_init_vmd, imd_port=rb_port)
+            # Write vmd init file
+            RB_simulation.start_vmd()
 
         # Apply folding protocol
         if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
@@ -3943,13 +4171,15 @@ def main():
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
-
         # Disable logger
         RB_simulation.disable_logger()
 
         # Disable IMD
         if vmd_on:
             RB_simulation.disable_imd()
+
+            # Kill vmd
+            RB_simulation.kill_vmd()
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
@@ -4008,6 +4238,12 @@ def main():
     # Set IMD
     if vmd_on:
         CG3B_simulation.set_imd(imd_port=cg3b_port)
+        # Write init xml
+        CG3B_simulation.make_init_xml(CG3B_init_xml)
+        # Write VMD init
+        CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=cg3b_port)
+        # Write vmd init file
+        CG3B_simulation.start_vmd()
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
@@ -4020,6 +4256,12 @@ def main():
         CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
                                              buffer_distance=cg_lj_buffer_distance,
                                              simulation_steps=cg3b_fsteps)
+
+    # Disable IMD
+    if vmd_on:
+        CG3B_simulation.disable_imd()
+        # Kill vmd
+        CG3B_simulation.kill_vmd()
 
     # Disable logger
     CG3B_simulation.disable_logger()
