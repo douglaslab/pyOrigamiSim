@@ -77,6 +77,10 @@ class Origami:
         self.num_groups_per_set           = 7
         self.radius_per_set               = 1.0
 
+        # Number of inserts/skips
+        self.num_inserts                  = {'ssDNA': 0, 'dsDNA': 0}
+        self.num_skips                    = {'ssDNA': 0, 'dsDNA': 0}
+
     def set_circularize(self, circularize=False):
         '''
         Set circularize scaffold
@@ -484,6 +488,34 @@ class Origami:
 
         for oligo in self.oligos:
             self.read_oligo(oligo)
+
+    def count_skips_inserts(self):
+        '''
+        Count skips and inserts
+        '''
+        self.num_skips   = {'ssDNA': 0, 'dsDNA': 0}
+        self.num_inserts = {'ssDNA': 0, 'dsDNA': 0}
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while previous_nucleotide.next_nucleotide:
+                # Get current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Get current group type
+                group_type = current_nucleotide.nucleotide_group.type
+
+                # Skip
+                if current_nucleotide.insert == -1:
+                    self.num_skips[group_type] += 1
+                else:
+                    self.num_inserts[group_type] += current_nucleotide.insert
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+        # Divide the dsDNA counts by 2, since each dsDNA skip/insert is counted twice
+        self.num_skips['dsDNA'] /= 2
+        self.num_inserts['dsDNA'] /= 2
 
     def create_nucleotide_groups(self):
         '''
@@ -4080,6 +4112,12 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
+    new_origami.count_skips_inserts()
+
+    # Decide on the CG3B protocol based on the numbers of dsDNA skips and inserts
+    # If the value is 0, the protocol is 'single' by default
+    if new_origami.num_inserts['dsDNA'] == 0 and new_origami.num_skips['dsDNA'] == 0:
+        cg3b_protocol = 'single'
 
     # Set output files
     head, tail      = os.path.split(input_filename)
