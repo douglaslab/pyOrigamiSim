@@ -2233,7 +2233,7 @@ class Simulation:
         Start VMD on command line with a start file
         '''
         try:
-            self.vmd_pipe = subprocess.Popen(["vmd", "-dispdev", "win",
+            self.vmd_pipe = subprocess.Popen(["vmd",
                                               "-hoomd", self.init_xml_file,
                                               "-e", self.init_vmd_file,
                                               "&"])
