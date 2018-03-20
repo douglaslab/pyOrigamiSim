@@ -7,6 +7,9 @@ DNA origami simulator for 3D design
 ### HOOMD-BLUE
 - Use the `master` branch on fork https://github.com/turalaksel/hoomd-blue
 
+### VMD
+- For realtime visualization of the simulation, VMD (http://www.ks.uiuc.edu/Research/vmd/) is required. Realtime visualization is enabled via `-vmd` argument on command line. `vmd` should be set on `PATH`. 
+
 ### OVITO
 - Use the `master` branch on fork https://gitlab.com/turalaksel/ovito 
 
