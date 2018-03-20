@@ -3596,8 +3596,8 @@ class CG3BodySimulation(Simulation):
         color_print('CG3B SINGLE-STEP PROTOCOL')
         try:
             self.enable_harmonic_dihedrals()
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
 
             self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
                                            include_crossover=True)
@@ -4117,7 +4117,8 @@ def main():
     # Decide on the CG3B protocol based on the numbers of dsDNA skips and inserts
     # If the value is 0, the protocol is 'single' by default
     if new_origami.num_inserts['dsDNA'] == 0 and new_origami.num_skips['dsDNA'] == 0:
-        cg3b_protocol = 'single'
+        cg3b_protocol   = 'single'
+        args_dict['cg'] = 'single'
 
     # Set output files
     head, tail      = os.path.split(input_filename)
@@ -4217,10 +4218,9 @@ def main():
         # Disable logger
         RB_simulation.disable_logger()
 
-        # Disable IMD
         if vmd_on:
+            # Disable IMD
             RB_simulation.disable_imd()
-
             # Kill vmd
             RB_simulation.kill_vmd()
 
@@ -4300,11 +4300,11 @@ def main():
                                              buffer_distance=cg_lj_buffer_distance,
                                              simulation_steps=cg3b_fsteps)
 
-    # Disable IMD
     if vmd_on:
-        CG3B_simulation.disable_imd()
         # Kill vmd
         CG3B_simulation.kill_vmd()
+        # Disable IMD
+        CG3B_simulation.disable_imd()
 
     # Disable logger
     CG3B_simulation.disable_logger()
