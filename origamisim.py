@@ -1882,7 +1882,7 @@ class Connection:
         idx_diff       = self.next_nucleotide.idx - self.current_nucleotide.idx
 
         # Absolutde idx difference corrected by the skip difference
-        abs_idx_diff       = np.abs(np.abs(idx_diff) - self.skip_difference)
+        abs_idx_diff   = np.abs(np.abs(idx_diff) - self.skip_difference)
 
         # Direction difference
         direction_diff = self.next_nucleotide.direction - self.current_nucleotide.direction
@@ -2385,7 +2385,7 @@ class Simulation:
         '''
         # Open file to write
         f = open(fname, 'w')
-        for potential in self.sim_params:
+        for potential, value in sorted(self.sim_params.items(), key=lambda x: x[0]):
             f.write('%-20s: ' % (potential))
             for param in sorted(self.sim_params[potential]):
                 f.write('%8s:%-12.3f ' % (param, self.sim_params[potential][param]))
@@ -2855,7 +2855,7 @@ class RigidBodySimulation(Simulation):
                         'mol material Opaque',
                         'mol addrep top',
                         'mol representation Bonds 0.1 12',
-                        'mol color ColorID 1',
+                        'mol color ColorID 0',
                         'mol selection {name phosphate or name base}',
                         'mol material Opaque',
                         'mol addrep top',
@@ -3504,7 +3504,7 @@ class CG3BodySimulation(Simulation):
                         'color Display Background white',
                         'mol delrep 0 top',
                         'mol representation Bonds 0.1 12',
-                        'mol color ColorID 1',
+                        'mol color ColorID 0',
                         'mol selection all',
                         'mol material Opaque',
                         'mol addrep top',
@@ -3516,6 +3516,11 @@ class CG3BodySimulation(Simulation):
                         'mol representation VDW 1.4 12',
                         'mol color ColorID 9',
                         'mol selection {name "base.*"}',
+                        'mol material Opaque',
+                        'mol addrep top',
+                        'mol representation VDW 1.4 12',
+                        'mol color ColorID 1',
+                        'mol selection {name "phosphate.-1.-1"}',
                         'mol material Opaque',
                         'mol addrep top'
                         ]
@@ -3940,8 +3945,9 @@ def write_input_parameters(fname, args_dict):
     Write input parameters
     '''
     f = open(fname, 'w')
-    for key in args_dict:
-        f.write('%-10s: %-10s\n' % (key, args_dict[key]))
+
+    for key, value in sorted(args_dict.items(), key=lambda x: x[0]):
+        f.write('%-10s: %-10s\n' % (key, value))
 
     f.close()
 
