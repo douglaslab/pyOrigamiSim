@@ -1374,7 +1374,7 @@ class Origami:
                     self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
                 # 2. Add phosphate interactions between different rigid bodies
                 elif(type_a_atom == 'phosphate' and type_b_atom == 'phosphate' and
-                     not type_a_rb == type_b_rb):
+                     not int(type_a_rb) == int(type_b_rb)):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['p-p'].append([particle_type_a, particle_type_b])
@@ -3480,8 +3480,8 @@ class CG3BodySimulation(Simulation):
                            'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},  # Before k:1 - Original k:1000
 
                            'lj-helix': {'k': 1.0, 'r0': 3.00},
-                           'lj-p-p': {'k': 1.0,   'r0': 0.6},
-                           'lj-p-b': {'k': 1.0,   'r0': 0.47},
+                           'lj-p-p': {'k': 1.0,   'r0': 0.74},
+                           'lj-p-b': {'k': 1.0,   'r0': 0.54},
                            'lj-b-b': {'k': 1.0,   'r0': 0.34}}
 
         # Integrator parameters
