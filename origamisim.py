@@ -691,6 +691,7 @@ class Origami:
                     new_forward_nucleotide.coordinates['phosphate'] = current_nucleotide.coordinates['phosphate'].copy()
                     new_forward_nucleotide.coordinates['base']      = current_nucleotide.coordinates['base'].copy()
                     new_forward_nucleotide.origami = self
+                    new_forward_nucleotide.oligo   = current_nucleotide.oligo
 
                     # Update the z-axis for the inserted nucleotide
                     new_forward_nucleotide.coordinates['phosphate'][2] += self.rise_per_bp
@@ -744,10 +745,12 @@ class Origami:
                 # Make the final connections
                 if current_direction == 1:
                     current_nucleotide.next_nucleotide  = next_nucleotide
-                    next_nucleotide.prev_nucleotide     = current_nucleotide
+                    if next_nucleotide:
+                        next_nucleotide.prev_nucleotide     = current_nucleotide
                 else:
                     current_nucleotide.prev_nucleotide  = previous_nucleotide
-                    previous_nucleotide.next_nucleotide = current_nucleotide
+                    if previous_nucleotide:
+                        previous_nucleotide.next_nucleotide = current_nucleotide
 
                 # Update previous nucleotide
                 previous_nucleotide = new_current_nucleotide
@@ -835,8 +838,8 @@ class Origami:
 
         # Get the current and neighbor keys
         if current_key and neighbor_key:
-            current_idNum, current_idx, current_direction = current_key
-            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key
+            current_idNum, current_idx, current_direction = current_key[:3]
+            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key[:3]
         else:
             return False
 
@@ -2264,6 +2267,18 @@ class Simulation:
         self.nvt                     = None
         self.langevin                = None
 
+        # Minimization parameters
+        self.unit_steps              = 1e3
+
+    def partition_simulation_times(self, total_time, unit_time=1000):
+        '''
+        Partition simulation times into chunks
+        '''
+        n_chunks  = int(total_time/unit_time)
+        left_over = total_time - unit_time*n_chunks
+
+        return n_chunks*[unit_time] + [left_over]
+
     def start_vmd(self, start_file=None):
         '''
         Start VMD on command line with a start file
@@ -2345,7 +2360,7 @@ class Simulation:
         '''
         self.logger.disable()
 
-    def scale_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+    def scale_cuboid_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
         '''
         Adaptive box scaling based on system dimensions
         '''
@@ -2357,6 +2372,22 @@ class Simulation:
 
         # Set a cuboid box
         self.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
+
+    def scale_cube_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+        '''
+        Adaptive box scaling based on system dimensions
+        '''
+        # Determine system dimensions
+        self.determine_dimensions()
+
+        # Get system dimensions
+        new_L = np.array(self.get_dimensions())
+
+        # Create max dimension cube
+        max_L = np.max(new_L)*np.ones(3)
+
+        # Set a cuboid box
+        self.set_cuboid_box(lj_box_scale*max_L+lj_buffer_distance)
 
     def get_particle_density(self):
         '''
@@ -2424,6 +2455,12 @@ class Simulation:
         '''
         return self.current_Lmax
 
+    def get_max_dimension(self):
+        '''
+        Get maximum dimension
+        '''
+        return self.max_current_Lmax
+
     def determine_dimensions(self):
         '''
         Determine system dimensions in x,y,z
@@ -2433,6 +2470,9 @@ class Simulation:
         # Get the maximum dimensions
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
                              np.min(self.current_particle_positions, axis=0))
+
+        # Get the maximum value of current Lmax
+        self.max_current_Lmax = np.max(self.current_Lmax)
 
     def set_particle_diameter(self):
         '''
@@ -2503,27 +2543,27 @@ class Simulation:
         '''
         Add a cube wall
         '''
-        self.wallstructure.add_plane(origin=(L, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(-0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, L, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -L, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0.5*L, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, -0.5*L, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, 0, L), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -L), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, 0.5*L), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, -0.5*L), normal=(0, 0, 0), inside=True)
 
     def add_cuboid_wall(self, Lx, Ly, Lz):
         '''
         Add a cuboid wall
         '''
-        self.wallstructure.add_plane(origin=(Lx, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-Lx, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(-0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, Ly, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -Ly, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0.5*Ly, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, -0.5*Ly, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, 0, Lz), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -Lz), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, 0.5*Lz), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, -0.5*Lz), normal=(0, 0, 0), inside=True)
 
     def delete_sphere_wall(self):
         '''
@@ -2848,6 +2888,13 @@ class Simulation:
 
         self.langevin.disable()
 
+    def set_nve_simulation_settings(self, time_step=0.001):
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
+
+        # Set the integrator
+        if self.nve is None:
+            self.nve = md.integrate.nve(group=group.all())
+
 
 class RigidBodySimulation(Simulation):
     '''
@@ -2922,6 +2969,27 @@ class RigidBodySimulation(Simulation):
             color_print('Hoomd is built against CUDA version 9.x.' +
                         ' In order not to see this error, compile hoomd againds CUDA version 8.0')
 
+    def minimize(self, time_step=0.001, nve_steps=1e6):
+        '''
+        Minimization routine
+        '''
+        # Simulation times
+        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+
+        # 2. Set the minimizer
+        self.set_nve_simulation_settings(time_step=time_step)
+
+        try:
+            for chunk_steps in simulation_times:
+                # Check if the minimization has converged
+                if self.mode_minimize_fire.has_converged():
+                    break
+
+                self.folding_protocol_run_upto(nve_steps=chunk_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+
     def get_particle_density(self):
         '''
         Determine particle density inside the simulation box
@@ -2958,16 +3026,19 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Update box dimensions
-        current_dimensions = self.get_dimensions()
-        max_dimension      = max(current_dimensions)
+        self.determine_dimensions()
 
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
+
+        # Set cube box
         self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Create wall group
         self.create_wall_group()
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale*max_dimension)
+        self.add_cube_wall(box_scale*max_dimension)
 
         # Set harmonic bonds
         self.set_harmonic_bonds(rigid_spring_constant=1000.0)
@@ -3043,18 +3114,23 @@ class RigidBodySimulation(Simulation):
         '''
         Folding inside sphere protocol
         '''
-        # Create wall group
-        self.create_wall_group()
-
-        # Add sphere wall
-        self.add_sphere_wall(radius=1.2*self.sphere_maximum_radius)
 
         color_print('RB MULTI-BODY PROTOCOL')
 
+        # Create wall group
+        self.create_wall_group()
+
+        # Get sphere parameters
+        sphere_maximum_radius = self.get_sphere_maximum_radius()
+        sphere_nn_distance    = self.get_sphere_nn_distance()
+
+        # Add sphere wall
+        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+
         # Step1. Start the RB simulation : Expand the system
         self.set_harmonic_bonds(soft_spring_constant=100.0)
-        self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.sphere_maximum_radius)
-        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=self.sphere_nn_distance)
+        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
         self.set_wall_potential(epsilon=1.0, sigma=3.0)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
@@ -3062,13 +3138,13 @@ class RigidBodySimulation(Simulation):
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
-        self.set_special_pair_bonds(sigma=self.sphere_nn_distance, epsilon=0.1)
+        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
-        self.update_special_pair_bonds(sigma=1.5*self.sphere_nn_distance, epsilon=100)
+        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
@@ -3077,8 +3153,8 @@ class RigidBodySimulation(Simulation):
         self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
         # Set the radius and nn-distance lists for iterative protocol
-        self.optim_radius_list      = np.linspace(self.sphere_maximum_radius, 0, num_steps+2)
-        self.optim_nn_distance_list = np.linspace(self.sphere_nn_distance, 0, num_steps+2)
+        self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
+        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
 
         color_print('RB COMPACTION STARTS')
         # Step3. Iterative folding
@@ -3094,10 +3170,14 @@ class RigidBodySimulation(Simulation):
             if self.min_interbody_distance < bond_tolerance:
                 break
 
+            # Get new radius and nn-distance
+            optim_radius = self.optim_radius_list[i+1]
+            optim_nn_distance = self.optim_nn_distance_list[i+1]
+
             # Bring rigid bodies closer and set smaller boxsize
             self.update_harmonic_bonds(soft_spring_constant=100.0)
-            self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.optim_radius_list[i+1])
-            self.update_special_pair_bonds(sigma=self.optim_nn_distance_list[i+1], epsilon=100.0)
+            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
+            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
 
             self.set_nvt_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(nvt_steps=1e5)
@@ -3105,7 +3185,8 @@ class RigidBodySimulation(Simulation):
             self.set_langevin_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
-            self.set_sphere_wall(radius=1.2*self.optim_radius_list[i+1])
+            # Update the sphere wall
+            self.set_sphere_wall(radius=1.2*optim_radius)
 
         # Delete sphere wall
         self.delete_sphere_wall()
@@ -3120,13 +3201,15 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Change box dimensions
-        current_dimensions = self.get_dimensions()
-        max_dimension = max(current_dimensions)
+        self.determine_dimensions()
+
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
 
         self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale)
+        self.add_cube_wall(box_scale*max_dimension)
 
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
@@ -3147,6 +3230,7 @@ class RigidBodySimulation(Simulation):
 
             # 2. Turn lj potentials on
             color_print('RB LJ POTENTIALS ON')
+
             self.set_lj_potentials()
 
             # Keep the LJ 1% as strong for start
@@ -3190,6 +3274,143 @@ class RigidBodySimulation(Simulation):
         finally:
             color_print('Completed RB simulation. Moving to CG3B simulation')
 
+    def minimize_protocol(self, box_scale=2.0, buffer_distance=10.0,
+                          num_steps=10, bond_tolerance=10.0,
+                          simulation_steps=1e5, final_steps=1e6):
+        '''
+        Folding inside sphere protocol
+        '''
+
+        color_print('RB MINIMIZE PROTOCOL')
+
+        # Create wall group
+        self.create_wall_group()
+
+        # Get sphere parameters
+        sphere_maximum_radius = self.get_sphere_maximum_radius()
+        sphere_nn_distance    = self.get_sphere_nn_distance()
+
+        # Add sphere wall
+        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+
+        # Step1. Start the RB simulation : Expand the system
+        self.set_harmonic_bonds(soft_spring_constant=100.0)
+        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_wall_potential(epsilon=1.0, sigma=3.0)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Step2. Turn off special harmonic bonds and switch to special pair bonds
+        self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
+        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
+        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Set the radius and nn-distance lists for iterative protocol
+        self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
+        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
+
+        color_print('RB COMPACTION STARTS')
+        # Step3. Iterative folding
+        for i in range(num_steps):
+
+            # Read distances and get the minimum interbody distance
+            self.read_distances()
+            self.get_min_max_interbody_distances()
+
+            color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
+
+            # If minimum interbody distance is smaller than the cutoff value, quit
+            if self.min_interbody_distance < bond_tolerance:
+                break
+
+            # Get new radius and nn-distance
+            optim_radius = self.optim_radius_list[i+1]
+            optim_nn_distance = self.optim_nn_distance_list[i+1]
+
+            # Bring rigid bodies closer and set smaller boxsize
+            self.update_harmonic_bonds(soft_spring_constant=100.0)
+            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
+            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
+
+            self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+            # Update the sphere wall
+            self.set_sphere_wall(radius=1.2*optim_radius)
+
+        # Delete sphere wall
+        self.delete_sphere_wall()
+
+        # Turn off special bonds
+        self.disable_special_pair_bonds()
+
+        # Turn off dummy bonds
+        self.set_dummy_bonds(spring_constant=0.0)
+
+        # Center particles
+        self.center_particles()
+
+        # Change box dimensions
+        self.determine_dimensions()
+
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
+
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
+
+        # Add cube wall
+        self.add_cube_wall(box_scale*max_dimension)
+
+        # Update harmonic spring potentials
+        self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
+
+        # Set error handling for CUDA memory and particle escaping box
+        try:
+            # 1. Set gaussian potentials
+            color_print('RB GAUSS POTENTIALS ON')
+            self.set_gauss_potentials(epsilon=1000.0)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            self.disable_gauss_potentials()
+
+            # 2. Turn lj potentials on
+            color_print('RB LJ POTENTIALS ON')
+
+            self.set_lj_potentials()
+
+            # Keep the LJ 1% as strong for start
+            self.update_lj_potentials(epsilon=0.01)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 3. Keep the LJ 10% as strong for start
+            self.update_lj_potentials(epsilon=0.1)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 4. Update potential parameters from dictionary
+            self.params_to_lj_potentials()
+            self.params_to_harmonic_bonds()
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 5. Do a final run
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=final_steps)
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+        finally:
+            color_print('Completed RB simulation. Moving to CG3B simulation')
+
     def estimate_spherical_proj_params(self):
         '''
         Estimate spherical projection parameters for rigid body simulation
@@ -3208,6 +3429,18 @@ class RigidBodySimulation(Simulation):
         # Assign the values to class parameters
         self.sphere_maximum_radius = maximum_radius
         self.sphere_nn_distance    = nn_distance
+
+    def get_sphere_maximum_radius(self):
+        '''
+        Get sphere maximum radius
+        '''
+        return self.sphere_maximum_radius
+
+    def get_sphere_nn_distance(self):
+        '''
+        Get sphere nn distance
+        '''
+        return self.sphere_nn_distance
 
     def get_min_max_interbody_distances(self):
         '''
@@ -3520,7 +3753,7 @@ class RigidBodySimulation(Simulation):
         self.langevin.disable()
 
     def set_nve_simulation_settings(self, time_step=0.0001):
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None)
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3549,20 +3782,20 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},   # Original k:1000
-                           'p-p-cross': {'k': 1000,  'r0': 0.745},    # Original k:100
-                           'p-p-soft': {'k': 100,   'r0': 0.745},     # Original k:100
-                           'p-b': {'k': 1000,       'r0': 1.0},
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.68},     # Original k:1000
+                           'p-p-cross': {'k': 1000, 'r0': 0.68},     # Original k:1000
+                           'p-p-soft': {'k': 100,   'r0': 0.68},     # Original k:1000
+                           'p-b': {'k': 1000,       'r0': 1.00},
                            'b-b': {'k': 1000,       'r0': 0.34},
 
-                           'axis-angle': {'k': 1000,  'r0': np.pi},
+                           'axis-angle': {'k':  1000,  'r0': np.pi},
                            'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
                            'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 3.000},
-                           'lj-p-p': {'k': 1.0,   'r0': 0.745},
+                           'lj-helix': {'k': 1.0, 'r0': 2.680},
+                           'lj-p-p': {'k': 1.0,   'r0': 0.680},
                            'lj-p-b': {'k': 1.0,   'r0': 0.000},
                            'lj-b-b': {'k': 1.0,   'r0': 0.000}}
 
@@ -3572,6 +3805,30 @@ class CG3BodySimulation(Simulation):
         self.langevin = {True: None, False: None}
 
         self.mode_minimize_fire = None
+
+        # Steps per unit of execution
+        self.unit_steps = 1e3
+
+    def minimize(self, time_step=0.001, nve_steps=1e6):
+        '''
+        Minimization routine
+        '''
+        # Simulation times
+        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+
+        # Set the minimizer
+        self.set_nve_simulation_settings(time_step=time_step)
+
+        try:
+            for chunk_steps in simulation_times:
+                # Check if the minimization has converged
+                if self.mode_minimize_fire.has_converged():
+                    break
+
+                self.folding_protocol_run_upto(nve_steps=chunk_steps)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
 
     def make_init_vmd(self, init_vmd_file, imd_port):
         '''
@@ -3684,7 +3941,7 @@ class CG3BodySimulation(Simulation):
         color_print('CG3B SINGLE-STEP PROTOCOL')
 
         # Set box size
-        self.scale_box_adaptively(box_scale, buffer_distance)
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         try:
             for i in range(num_steps):
@@ -3693,12 +3950,12 @@ class CG3BodySimulation(Simulation):
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=True)
-                # Set box size
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
@@ -3711,29 +3968,35 @@ class CG3BodySimulation(Simulation):
             self.catch_sim_error(err)
 
     def minimize_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=5,
-                          simulation_steps=1e6, final_steps=1e7):
+                          simulation_steps=1e6, final_steps=1e7, dt=0.001):
         '''
         Simple folding protocol
         '''
         color_print('CG3B MINIMIZE PROTOCOL')
 
         # Set box size
-        self.scale_box_adaptively(box_scale, buffer_distance)
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         try:
-            for i in range(num_steps):
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
+            # Simulation times
+            simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
 
-                self.set_nve_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(nve_steps=simulation_steps, include_crossover=True)
+            # Set the minimizer
+            self.set_nve_simulation_settings(time_step=dt, include_crossover=True)
+            for chunk_steps in simulation_times:
+                # Check if the minimization has converged
+                if self.mode_minimize_fire.has_converged():
+                    color_print('CG3B STEP %2d: MINIMIZE CONVERGED')
+                    break
 
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
-            self.set_nve_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.folding_protocol_run_upto(nve_steps=final_steps, include_crossover=True)
-
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3747,7 +4010,7 @@ class CG3BodySimulation(Simulation):
         color_print('CG3B MULTI-STEP PROTOCOL')
 
         # Set box size
-        self.scale_box_adaptively(box_scale, buffer_distance)
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         try:
             for i in range(num_steps):
@@ -3755,43 +4018,87 @@ class CG3BodySimulation(Simulation):
                 color_print('CG3B STEP %2d: DIHEDRALS OFF-CROSSOVERS ON' % (i+1))
 
                 self.disable_harmonic_dihedrals()
+                # Simulation times
+                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
+
+                # Set the minimizer
+                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
+                for chunk_steps in simulation_times:
+                    # Check if the minimization has converged
+                    if self.mode_minimize_fire.has_converged():
+                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
+                        break
+
+                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
+                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=True)
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=True)
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                '''
 
                 # 2. Enable harmonic dihedrals without crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS OFF' % (i+1))
-
+                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS SOFT' % (i+1))
                 self.enable_harmonic_dihedrals()
+                self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=0.01)
+                # Simulation times
+                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
+
+                # Set the minimizer
+                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
+                for chunk_steps in simulation_times:
+                    # Check if the minimization has converged
+                    if self.mode_minimize_fire.has_converged():
+                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
+                        break
+
+                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
+                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=False)
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=False)
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                '''
 
-                # 3.Run with harmonic dihedrals including crossover particles
+                # 4.Run with harmonic dihedrals including crossover particles
                 color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
+                # Simulation times
+                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
+                self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=1000)
+                # Set the minimizer
+                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
+                for chunk_steps in simulation_times:
+                    # Check if the minimization has converged
+                    if self.mode_minimize_fire.has_converged():
+                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
+                        break
 
+                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
+                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=True)
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
                 self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=True)
-                self.scale_box_adaptively(box_scale, buffer_distance)
-
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                '''
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
 
@@ -4014,9 +4321,11 @@ class CG3BodySimulation(Simulation):
 
         self.langevin[include_crossover].disable()
 
-    def set_nve_simulation_settings(self, time_step=0.0001, include_crossover=True):
+    def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
 
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None)
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
+                                                                  ftol=1e-2, Etol=1e-7)
+        self.mode_minimize_fire.reset()
 
         if include_crossover:
             self.final_group = group.all()
@@ -4152,7 +4461,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=0.5)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=1)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='single',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -4379,7 +4688,9 @@ def main():
             RB_simulation.start_vmd()
 
         # Apply folding protocol
-        if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
+        if len(new_origami.rigid_bodies) == 1:
+            None
+        elif rb_protocol == 'multi':
             RB_simulation.get_particle_density()
             RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
                                               buffer_distance=rb_lj_buffer_distance,
@@ -4387,17 +4698,26 @@ def main():
                                               bond_tolerance=rb_interbody_cutoff,
                                               simulation_steps=rb_nsteps,
                                               final_steps=rb_fsteps)
+        elif rb_protocol == 'minimize':
+            RB_simulation.minimize_protocol(box_scale=rb_lj_box_scale,
+                                            buffer_distance=rb_lj_buffer_distance,
+                                            num_steps=rb_nitr,
+                                            bond_tolerance=rb_interbody_cutoff,
+                                            simulation_steps=rb_nsteps,
+                                            final_steps=rb_fsteps)
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
-        # Disable logger
-        RB_simulation.disable_logger()
 
         if vmd_on:
-            # Disable IMD
-            RB_simulation.disable_imd()
             # Kill vmd
             RB_simulation.kill_vmd()
+
+            # Disable IMD
+            RB_simulation.disable_imd()
+
+        # Disable logger
+        RB_simulation.disable_logger()
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
