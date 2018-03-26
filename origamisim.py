@@ -1511,6 +1511,9 @@ class Origami:
         # Crossover particles
         self.CG3B_simulation.crossover_particles = []
 
+        # Soft connection particles
+        self.CG3B_simulation.soft_particles = []
+
         # Expansion factor
         self.CG3B_simulation.expansion_factor = 1.0
 
@@ -1526,20 +1529,28 @@ class Origami:
                 if forward_connection:
 
                     # Get the simulation particle ids
-                    current_particle_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
-                    next_particle_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    next_phosphate_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
 
+                    current_base_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
                     # Add the phosphate bond to dictionary
                     if forward_connection.type == 'rigid':
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-rigid"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-rigid"
                     elif forward_connection.type == 'cross':
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-cross"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-cross"
+                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-cross"
 
                         #  Add crossover particles to list
-                        self.CG3B_simulation.crossover_particles.append(current_particle_id)
-                        self.CG3B_simulation.crossover_particles.append(next_particle_id)
+                        self.CG3B_simulation.crossover_particles.append(current_phosphate_id)
+                        self.CG3B_simulation.crossover_particles.append(next_phosphate_id)
                     else:
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-soft"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-soft"
+                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
+
+                        #  Add soft particles to list
+                        self.CG3B_simulation.soft_particles.append(current_phosphate_id)
+                        self.CG3B_simulation.soft_particles.append(next_phosphate_id)
 
                 # 2. Create base-base bond
                 if forward_connection and forward_connection.type == 'rigid':
@@ -3784,9 +3795,12 @@ class CG3BodySimulation(Simulation):
         # Keep the default simulation parameters
         self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.68},     # Original k:1000
                            'p-p-cross': {'k': 1000, 'r0': 0.68},     # Original k:1000
-                           'p-p-soft': {'k': 100,   'r0': 0.68},     # Original k:1000
+                           'p-p-soft':  {'k': 1000, 'r0': 0.68},     # Original k:1000
                            'p-b': {'k': 1000,       'r0': 1.00},
                            'b-b': {'k': 1000,       'r0': 0.34},
+
+                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:1000
+                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:1000
 
                            'axis-angle': {'k':  1000,  'r0': np.pi},
                            'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
@@ -3809,7 +3823,8 @@ class CG3BodySimulation(Simulation):
         # Steps per unit of execution
         self.unit_steps = 1e3
 
-    def minimize(self, time_step=0.001, nve_steps=1e6):
+    def minimize(self, time_step=0.001, nve_steps=1e6,
+                 box_scale=2.0, buffer_distance=10.0):
         '''
         Minimization routine
         '''
@@ -3824,8 +3839,9 @@ class CG3BodySimulation(Simulation):
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged():
                     break
-
                 self.folding_protocol_run_upto(nve_steps=chunk_steps)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -4001,6 +4017,39 @@ class CG3BodySimulation(Simulation):
             # Catch error
             self.catch_sim_error(err)
 
+    def multi_step_minimize_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
+                                     simulation_steps=1e6, final_steps=1e6, dt=0.001):
+        '''
+        Multistep minimization protocol
+        '''
+        color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
+        # Set box size
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        try:
+            # 1. Turn off p-p-cross and p-p-soft bonds - minimize
+            self.update_harmonic_bond('p-p-cross', spring_constant=0.0)
+            self.update_harmonic_bond('p-p-soft',  spring_constant=0.0)
+            self.minimize(time_step=dt, nve_steps=simulation_steps)
+
+            # 2. Turn on p-p-cross and p-p-soft bonds - minimize
+            self.update_harmonic_bond('b-b-cross', spring_constant=0.0)
+            self.update_harmonic_bond('b-b-soft',  spring_constant=0.0)
+
+            self.update_harmonic_bond('p-p-cross', spring_constant=1000.0)
+            self.update_harmonic_bond('p-p-soft',  spring_constant=1000.0)
+            self.minimize(time_step=dt, nve_steps=simulation_steps)
+
+            # Finally go for a longer run
+            color_print('CG3B FINAL LONG STEP')
+
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps,
+                                           include_crossover=True)
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+
     def multi_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
                             simulation_steps=1e5, final_steps=1e7):
         '''
@@ -4018,20 +4067,6 @@ class CG3BodySimulation(Simulation):
                 color_print('CG3B STEP %2d: DIHEDRALS OFF-CROSSOVERS ON' % (i+1))
 
                 self.disable_harmonic_dihedrals()
-                # Simulation times
-                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
-
-                # Set the minimizer
-                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
-                for chunk_steps in simulation_times:
-                    # Check if the minimization has converged
-                    if self.mode_minimize_fire.has_converged():
-                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
-                        break
-
-                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
-                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=True)
@@ -4041,26 +4076,11 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-                '''
 
                 # 2. Enable harmonic dihedrals without crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS SOFT' % (i+1))
+                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS OFF' % (i+1))
                 self.enable_harmonic_dihedrals()
-                self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=0.01)
-                # Simulation times
-                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
 
-                # Set the minimizer
-                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
-                for chunk_steps in simulation_times:
-                    # Check if the minimization has converged
-                    if self.mode_minimize_fire.has_converged():
-                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
-                        break
-
-                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
-                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=False)
@@ -4070,25 +4090,10 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-                '''
 
                 # 4.Run with harmonic dihedrals including crossover particles
                 color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
-                # Simulation times
-                simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
-                self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=1000)
-                # Set the minimizer
-                self.set_nve_simulation_settings(time_step=0.001, include_crossover=True)
-                for chunk_steps in simulation_times:
-                    # Check if the minimization has converged
-                    if self.mode_minimize_fire.has_converged():
-                        color_print('CG3B STEP %2d: MINIMIZE CONVERGED' % (i+1))
-                        break
 
-                    self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
-                    self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                '''
                 self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5,
                                                include_crossover=True)
@@ -4098,7 +4103,7 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps,
                                                include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-                '''
+
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
 
@@ -4178,26 +4183,42 @@ class CG3BodySimulation(Simulation):
                                              sigma=self.lj_sigma['b-b'],
                                              r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
 
-    def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
+    def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
         self.harmonic_bond = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-soft', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('b-b', k=rigid_spring_constant, r0=0.34)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
+
+    def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
+        '''
+        Update single harmonic bond
+        '''
+        if spring_constant:
+            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+
+        if spring_distance:
+            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-soft', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('b-b', k=rigid_spring_constant, r0=0.34)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
 
     def params_to_harmonic_bonds(self):
         '''
@@ -4213,6 +4234,11 @@ class CG3BodySimulation(Simulation):
                                           r0=self.sim_params['b-b']['r0'])
         self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
                                           r0=self.sim_params['p-b']['r0'])
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=self.sim_params['b-b-cross']['k'],
+                                          r0=self.sim_params['b-b-cross']['r0'])
+        self.harmonic_bond.bond_coeff.set('b-b-soft', k=self.sim_params['b-b-soft']['k'],
+                                          r0=self.sim_params['b-b-soft']['r0'])
 
     def set_harmonic_angles(self, spring_constant=1000.0):
         '''
