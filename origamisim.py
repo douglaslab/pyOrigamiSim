@@ -3802,11 +3802,11 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
                            'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
 
-                           'axis-angle':  {'k': 1000, 'r0': np.pi},
+                           'axis-angle':  {'k': 1200, 'r0': np.pi},
                            'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 200, 'r0': 34.3*np.pi/180},  # Original k:1000
+                           'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:1000
 
                            'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
                            'lj-p-p':   {'k': 1.0, 'r0': 0.680},
