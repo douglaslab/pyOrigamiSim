@@ -3799,19 +3799,19 @@ class CG3BodySimulation(Simulation):
                            'p-b': {'k': 1000,       'r0': 1.00},
                            'b-b': {'k': 1000,       'r0': 0.34},
 
-                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:1000
-                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:1000
+                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
+                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
 
-                           'axis-angle': {'k':  1000,  'r0': np.pi},
+                           'axis-angle':  {'k': 1000, 'r0': np.pi},
                            'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
 
-                           'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},  # Original k:1000
+                           'backbone-dihedral': {'k': 200, 'r0': 34.3*np.pi/180},  # Original k:1000
 
-                           'lj-helix': {'k': 1.0, 'r0': 2.680},
-                           'lj-p-p': {'k': 1.0,   'r0': 0.680},
-                           'lj-p-b': {'k': 1.0,   'r0': 0.000},
-                           'lj-b-b': {'k': 1.0,   'r0': 0.000}}
+                           'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
+                           'lj-p-p':   {'k': 1.0, 'r0': 0.680},
+                           'lj-p-b':   {'k': 1.0, 'r0': 0.000},
+                           'lj-b-b':   {'k': 1.0, 'r0': 0.000}}
 
         # Integrator parameters
         self.nve = {True: None, False: None}
@@ -3824,7 +3824,8 @@ class CG3BodySimulation(Simulation):
         self.unit_steps = 1e3
 
     def minimize(self, time_step=0.001, nve_steps=1e6,
-                 box_scale=2.0, buffer_distance=10.0):
+                 box_scale=2.0, buffer_distance=10.0,
+                 include_crossover=True):
         '''
         Minimization routine
         '''
@@ -3832,14 +3833,15 @@ class CG3BodySimulation(Simulation):
         simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
 
         # Set the minimizer
-        self.set_nve_simulation_settings(time_step=time_step)
+        self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
 
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged():
+                    color_print('CG3B STEP: MINIMIZE CONVERGED')
                     break
-                self.folding_protocol_run_upto(nve_steps=chunk_steps)
+                self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         except RuntimeError as err:
@@ -3943,7 +3945,8 @@ class CG3BodySimulation(Simulation):
                                                            Ly=math.ceil(self.expansion_factor*self.Lmax),
                                                            Lz=math.ceil(self.expansion_factor*self.Lmax)),
                                            particle_types=self.particle_types,
-                                           bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b'],
+                                           bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b',
+                                                       'b-b-soft', 'b-b-cross'],
                                            angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle'],
                                            dihedral_types=['backbone-dihedral']
                                            )
@@ -4002,7 +4005,7 @@ class CG3BodySimulation(Simulation):
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged():
-                    color_print('CG3B STEP %2d: MINIMIZE CONVERGED')
+                    color_print('CG3B STEP: MINIMIZE CONVERGED')
                     break
 
                 self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
@@ -4027,18 +4030,34 @@ class CG3BodySimulation(Simulation):
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         try:
-            # 1. Turn off p-p-cross and p-p-soft bonds - minimize
-            self.update_harmonic_bond('p-p-cross', spring_constant=0.0)
-            self.update_harmonic_bond('p-p-soft',  spring_constant=0.0)
-            self.minimize(time_step=dt, nve_steps=simulation_steps)
+            # 1. Turn off p-p-cross and p-p-soft bonds
+            #    Disable harmonic dihedrals
+            color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (1))
+            self.disable_harmonic_dihedrals()
+            self.update_harmonic_bond('p-p-cross', spring_constant=0)
+            self.update_harmonic_bond('p-p-soft',  spring_constant=0)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
-            # 2. Turn on p-p-cross and p-p-soft bonds - minimize
-            self.update_harmonic_bond('b-b-cross', spring_constant=0.0)
-            self.update_harmonic_bond('b-b-soft',  spring_constant=0.0)
+            # 2. Turn on p-p-cross and p-p-soft bonds
+            color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (2))
+            self.update_harmonic_bond('p-p-cross', spring_constant=1000)
+            self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
-            self.update_harmonic_bond('p-p-cross', spring_constant=1000.0)
-            self.update_harmonic_bond('p-p-soft',  spring_constant=1000.0)
-            self.minimize(time_step=dt, nve_steps=simulation_steps)
+            # 3. Turn off b-b-cross and b-b-soft bonds
+            color_print('CG3B STEP %2d: b-b-cross & b-b-soft OFF' % (3))
+            self.update_harmonic_bond('b-b-cross', spring_constant=0)
+            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # 4. Enable harmonic dihedrals
+            color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (3))
+            self.enable_harmonic_dihedrals()
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
+
+            # 5. Include all particles
+            color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (3))
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
@@ -4309,7 +4328,7 @@ class CG3BodySimulation(Simulation):
         '''
         self.dtable.enable()
 
-    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
+    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
 
         self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
@@ -4328,7 +4347,8 @@ class CG3BodySimulation(Simulation):
 
         self.nvt[include_crossover].disable()
 
-    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
+    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True,
+                                         rand_seed=42):
 
         self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
@@ -4357,18 +4377,23 @@ class CG3BodySimulation(Simulation):
             self.final_group = group.all()
         else:
             # Crossover group
-            self.cross_group = group.tag_list(name='cross_nve', tags=self.crossover_particles)
+            self.cross_group   = group.tag_list(name='cross_nve', tags=self.crossover_particles)
+
+            # Soft group
+            self.soft_group    = group.tag_list(name='soft_nve', tags=self.soft_particles)
 
             # Get the non-rigid particle group
-            self.final_group = group.difference('nocross_nve', a=group.all(), b=self.cross_group)
+            self.nocross_group = group.difference('nocross_nve', a=group.all(), b=self.cross_group)
 
+            # Get the non-rigid particle group
+            self.final_group   = group.difference('nocross_nosoft_nve', a=self.nocross_group, b=self.soft_group)
         # Set the integrator
         if self.nve[include_crossover] is None:
             self.nve[include_crossover] = md.integrate.nve(group=self.final_group)
 
         self.nve[include_crossover].disable()
 
-    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=False):
+    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
         Folding protocol run upto
         '''
@@ -4396,7 +4421,7 @@ class CG3BodySimulation(Simulation):
             run_upto(self.num_steps)
             self.langevin[include_crossover].disable()
 
-    def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=False):
+    def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
         Folding protocol run upto
         '''
@@ -4487,7 +4512,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=0.5)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=1)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='single',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -4501,14 +4526,14 @@ def main():
                         help="Final number of steps for the RB multistep protocol", default=1e5)
     parser.add_argument("-rbport", "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
 
-    parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='single',
+    parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
                         help="Coarse grain simulation protocol")
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=20)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=2e7)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
@@ -4823,11 +4848,11 @@ def main():
                                              simulation_steps=cg3b_nsteps,
                                              final_steps=cg3b_fsteps)
     elif cg3b_protocol == 'minimize':
-        CG3B_simulation.minimize_protocol(box_scale=cg_lj_box_scale,
-                                          buffer_distance=cg_lj_buffer_distance,
-                                          num_steps=cg3b_nitr,
-                                          simulation_steps=cg3b_nsteps,
-                                          final_steps=cg3b_fsteps)
+        CG3B_simulation.multi_step_minimize_protocol(box_scale=cg_lj_box_scale,
+                                                     buffer_distance=cg_lj_buffer_distance,
+                                                     num_steps=cg3b_nitr,
+                                                     simulation_steps=cg3b_nsteps,
+                                                     final_steps=cg3b_fsteps)
 
     if vmd_on:
         # Kill vmd
