@@ -4088,7 +4088,7 @@ class CG3BodySimulation(Simulation):
 
                 # 4. Enable harmonic dihedrals
                 color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P ON' % (i+1))
-                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
+                self.update_harmonic_bond('p-p-rigid', spring_constant=1000.0)
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
 
                 # 5. Include all particles
