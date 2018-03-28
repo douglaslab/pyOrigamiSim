@@ -1649,6 +1649,26 @@ class Origami:
                     self.CG3B_simulation.harmonic_angles[(next_base_id,
                                                           current_base_id,
                                                           current_phosphate_id)] = "b-b-p-angle"
+                elif(forward_connection and reverse_connection and forward_connection.type == 'cross'):
+
+                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    # Add the base-base-base bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                          current_base_id,
+                                                          next_base_id)] = "b-b-cross-angle"
+                elif(forward_connection and reverse_connection and forward_connection.type == 'soft'):
+
+                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    # Add the base-base-base bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                          current_base_id,
+                                                          next_base_id)] = "b-b-soft-angle"
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -3796,20 +3816,24 @@ class CG3BodySimulation(Simulation):
         self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.68},     # Original k:1000
                            'p-p-cross': {'k': 1000, 'r0': 0.68},     # Original k:1000
                            'p-p-soft':  {'k': 1000, 'r0': 0.68},     # Original k:1000
-                           'p-b': {'k': 1000,       'r0': 1.00},
-                           'b-b': {'k': 1000,       'r0': 0.34},
+                           'p-b': {'k': 1000,       'r0': 1.00},     # Original k:1000
+                           'b-b': {'k': 1000,       'r0': 0.34},     # Original k:1000
 
-                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
-                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:1000 r0:2.68
+                           'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 1200, 'r0': np.pi},
-                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
-                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
+                           'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 1000  r0: np.pi
+                           'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
+                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:1000
+                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+
+                           'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
+                                                                                   #          k:500 (axis-angle:1000)
 
                            'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
-                           'lj-p-p':   {'k': 1.0, 'r0': 0.680},
+                           'lj-p-p':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:0.68
                            'lj-p-b':   {'k': 1.0, 'r0': 0.000},
                            'lj-b-b':   {'k': 1.0, 'r0': 0.000}}
 
@@ -3834,6 +3858,9 @@ class CG3BodySimulation(Simulation):
 
         # Set the minimizer
         self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
+
+        # Reset the fire minimizer
+        self.mode_minimize_fire.reset()
 
         try:
             for chunk_steps in simulation_times:
@@ -3947,7 +3974,8 @@ class CG3BodySimulation(Simulation):
                                            particle_types=self.particle_types,
                                            bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b',
                                                        'b-b-soft', 'b-b-cross'],
-                                           angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle'],
+                                           angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle',
+                                                        'b-b-cross-angle', 'b-b-soft-angle'],
                                            dihedral_types=['backbone-dihedral']
                                            )
 
@@ -4030,33 +4058,52 @@ class CG3BodySimulation(Simulation):
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
         try:
-            # 1. Turn off p-p-cross and p-p-soft bonds
-            #    Disable harmonic dihedrals
-            color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (1))
-            self.disable_harmonic_dihedrals()
-            self.update_harmonic_bond('p-p-cross', spring_constant=0)
-            self.update_harmonic_bond('p-p-soft',  spring_constant=0)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+            for i in range(num_steps):
 
-            # 2. Turn on p-p-cross and p-p-soft bonds
-            color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (2))
-            self.update_harmonic_bond('p-p-cross', spring_constant=1000)
-            self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+                # 1. Turn off p-p-cross and p-p-soft bonds
+                #    Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (i+1))
+                self.disable_harmonic_dihedrals()
+                self.update_harmonic_bond('p-p-cross', spring_constant=0)
+                self.update_harmonic_bond('p-p-soft',  spring_constant=0)
+
+                self.update_harmonic_angle('b-b-cross-angle', spring_constant=1000)
+                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=1000)
+
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+                # 2. Turn on p-p-cross and p-p-soft bonds
+                color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (i+1))
+
+                self.update_harmonic_bond('p-p-cross', spring_constant=1000)
+                self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+                # 3. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P OFF' % (i+1))
+
+                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
+                self.enable_harmonic_dihedrals()
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
+
+                # 4. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P ON' % (i+1))
+                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
+
+                # 5. Include all particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # 3. Turn off b-b-cross and b-b-soft bonds
-            color_print('CG3B STEP %2d: b-b-cross & b-b-soft OFF' % (3))
+            color_print('b-b-cross & b-b-soft OFF')
+
             self.update_harmonic_bond('b-b-cross', spring_constant=0)
             self.update_harmonic_bond('b-b-soft',  spring_constant=0)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
-            # 4. Enable harmonic dihedrals
-            color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (3))
-            self.enable_harmonic_dihedrals()
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
+            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
 
-            # 5. Include all particles
-            color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (3))
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # Finally go for a longer run
@@ -4268,6 +4315,30 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
 
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+
+    def update_harmonic_angles(self, spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+
+    def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
+        '''
+        Update harmonic angle
+        '''
+        if spring_constant:
+            self.harmonic_angle.angle_coeff.set(angle_name,  k=spring_constant)
+
+        if spring_angle:
+            self.harmonic_angle.angle_coeff.set(angle_name,  t0=spring_angle)
+
     def params_to_harmonic_angles(self):
         '''
         Update harmonic angle parameters from the sim params dicionary
@@ -4278,6 +4349,11 @@ class CG3BodySimulation(Simulation):
                                             t0=self.sim_params['p-b-p-angle']['r0'])
         self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=self.sim_params['b-b-p-angle']['k'],
                                             t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
+                                            t0=self.sim_params['b-b-cross-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle', k=self.sim_params['b-b-soft-angle']['k'],
+                                            t0=self.sim_params['b-b-soft-angle']['r0'])
 
     def disable_harmonic_angles(self):
         '''
@@ -4299,11 +4375,10 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.harmonic_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
-    def update_harmonic_dihedrals(self, spring_constant=100.0):
+    def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
         Update harmonic dihedrals
         '''
-
         self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.harmonic_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
@@ -4531,9 +4606,9 @@ def main():
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=20)
+                        help="Number of iterations for the CG3B multistep protocol", default=3)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=2e7)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
