@@ -517,6 +517,12 @@ class Origami:
         self.num_skips['dsDNA'] /= 2
         self.num_inserts['dsDNA'] /= 2
 
+    def get_dsDNA_skips_inserts(self):
+        '''
+        Get total number of dsDNA skips and inserts
+        '''
+        return self.num_skips['dsDNA']+self.num_inserts['dsDNA']
+
     def create_nucleotide_groups(self):
         '''
         Create nucleotide groups
@@ -4739,6 +4745,16 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
+    new_origami.count_skips_inserts()
+
+    # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
+    if new_origami.get_dsDNA_skips_inserts() == 0:
+        cg3b_protocol = 'single'
+        cg3b_nitr = 1
+
+        # Update args dictionary
+        args_dict['cg'] = cg3b_protocol
+        args_dict['cgnitr'] = cg3b_nitr
 
     # Set output files
     head, tail      = os.path.split(input_filename)
