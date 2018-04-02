@@ -1371,8 +1371,7 @@ class Origami:
                 type_b_atom, type_b_rb, type_b_vh = particle_type_b.split('.')
 
                 # 1. Add bases within the same rigid body
-                if(type_a_atom == 'base' and type_b_atom == 'base' and
-                   type_a_rb == type_b_rb):
+                if(type_a_atom == 'base' and type_b_atom == 'base'):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
@@ -2573,7 +2572,7 @@ class Simulation:
         '''
         # 1. Expand particle positions
         for particle in self.system.particles:
-            particle.position = scale*np.array(particle.position)
+            particle.position = np.array([scale, scale, 1])*np.array(particle.position)
 
         # 2. Update box size
         self.expand_box(scale)
@@ -4000,7 +3999,7 @@ class CG3BodySimulation(Simulation):
                                            )
 
     def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=5,
-                             simulation_steps=1e6, final_steps=1e7):
+                             simulation_steps=1e6, final_steps=1e7, dt=0.001):
         '''
         Simple folding protocol
         '''
@@ -4013,16 +4012,7 @@ class CG3BodySimulation(Simulation):
         try:
             for i in range(num_steps):
                 color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
-
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5,
-                                               include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps,
-                                               include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
@@ -4073,6 +4063,7 @@ class CG3BodySimulation(Simulation):
         '''
         Multistep minimization protocol
         '''
+
         color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
@@ -4928,6 +4919,9 @@ def main():
         CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=cg3b_port)
         # Write vmd init file
         CG3B_simulation.start_vmd()
+
+    # Expand the system to prevent particle collisions
+    CG3B_simulation.expand_simulation(2.0)
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
