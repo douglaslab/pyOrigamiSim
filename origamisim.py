@@ -216,11 +216,11 @@ class Origami:
                 # Make the nucleotide group visited
                 new_nucleotide_group.visited = True
 
-                # Prepare the rigid connections
-                rigid_connections = new_nucleotide_group.get_rigid_connected_groups()
+                # Prepare the connections
+                connections = new_nucleotide_group.get_rigid_connected_groups()
 
                 # Extend the group with rigid connections
-                stack.extend(set(rigid_connections) - visited)
+                stack.extend(set(connections) - visited)
 
         return list(visited)
 
@@ -2006,6 +2006,13 @@ class NucleotideGroup:
         '''
         return [connection.next_nucleotide_group for connection in self.connections
                 if connection.type in ['rigid', 'cross']]
+
+    def get_soft_connected_groups(self):
+        '''
+        Return soft connected nucleotide groups
+        '''
+        return [connection.next_nucleotide_group for connection in self.connections
+                if connection.type == 'soft']
 
     def initialize(self):
         '''
