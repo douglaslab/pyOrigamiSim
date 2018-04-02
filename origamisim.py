@@ -1525,6 +1525,10 @@ class Origami:
                 # Get the forward connection
                 forward_connection = current_nucleotide.forward_connection
 
+                # Current and next nucleotide groups
+                current_group = forward_connection.current_nucleotide.nucleotide_group if forward_connection else None
+                next_group = forward_connection.next_nucleotide.nucleotide_group if forward_connection else None
+
                 # 1. Create phosphate-phosphate bond
                 if forward_connection:
 
@@ -1546,11 +1550,15 @@ class Origami:
                         self.CG3B_simulation.crossover_particles.append(next_phosphate_id)
                     else:
                         self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-soft"
-                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
 
                         #  Add soft particles to list
                         self.CG3B_simulation.soft_particles.append(current_phosphate_id)
                         self.CG3B_simulation.soft_particles.append(next_phosphate_id)
+
+                        # Make b-b-soft connections only between dsDNA segments
+                        if(current_group and next_group and
+                           current_group.type == 'dsDNA' and next_group.type == 'dsDNA'):
+                            self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
 
                 # 2. Create base-base bond
                 if forward_connection and forward_connection.type == 'rigid':
@@ -1649,7 +1657,8 @@ class Origami:
                     self.CG3B_simulation.harmonic_angles[(next_base_id,
                                                           current_base_id,
                                                           current_phosphate_id)] = "b-b-p-angle"
-                elif(forward_connection and reverse_connection and forward_connection.type == 'cross'):
+                elif(forward_connection and reverse_connection and forward_connection.type == 'cross' and
+                     reverse_connection.next_nucleotide.nucleotide_group.type == 'dsDNA'):
 
                     previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
                     current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
@@ -1659,7 +1668,11 @@ class Origami:
                     self.CG3B_simulation.harmonic_angles[(previous_base_id,
                                                           current_base_id,
                                                           next_base_id)] = "b-b-cross-angle"
-                elif(forward_connection and reverse_connection and forward_connection.type == 'soft'):
+                # Add b-b-soft-angle only if all three consecutive nucleotide groups are dsDNA
+                elif(forward_connection and reverse_connection and forward_connection.type == 'soft' and
+                     forward_connection.current_nucleotide.nucleotide_group.type == 'dsDNA' and
+                     forward_connection.next_nucleotide.nucleotide_group.type == 'dsDNA' and
+                     reverse_connection.next_nucleotide.nucleotide_group.type == 'dsDNA'):
 
                     previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
                     current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
@@ -3834,7 +3847,7 @@ class CG3BodySimulation(Simulation):
 
                            'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
                            'lj-p-p':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:0.68
-                           'lj-p-b':   {'k': 1.0, 'r0': 0.000},
+                           'lj-p-b':   {'k': 1.0, 'r0': 1.000},
                            'lj-b-b':   {'k': 1.0, 'r0': 0.000}}
 
         # Integrator parameters
@@ -4267,10 +4280,10 @@ class CG3BodySimulation(Simulation):
         '''
         Update single harmonic bond
         '''
-        if spring_constant:
+        if spring_constant is not None:
             self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
 
-        if spring_distance:
+        if spring_distance is not None:
             self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
@@ -4333,10 +4346,10 @@ class CG3BodySimulation(Simulation):
         '''
         Update harmonic angle
         '''
-        if spring_constant:
+        if spring_constant is not None:
             self.harmonic_angle.angle_coeff.set(angle_name,  k=spring_constant)
 
-        if spring_angle:
+        if spring_angle is not None:
             self.harmonic_angle.angle_coeff.set(angle_name,  t0=spring_angle)
 
     def params_to_harmonic_angles(self):
