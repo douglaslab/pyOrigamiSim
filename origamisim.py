@@ -1395,8 +1395,8 @@ class Origami:
                     self.CG3B_simulation.lj_map['p-b'].append([particle_type_a, particle_type_b])
 
         # Finally add the self soft body interactions
-        self.CG3B_simulation.lj_map['p-p'].append(['phosphate.-1', 'phosphate.-1'])
-        self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1', 'base.-1.-1'])
+        self.CG3B_simulation.lj_map['p-p'].append(['phosphate.-1.-1', 'phosphate.-1.-1'])
+        self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1.-1', 'base.-1.-1'])
         self.CG3B_simulation.lj_map['b-b'].append(['base.-1.-1', 'base.-1.-1'])
 
     def prepare_CG3B_particles(self):
@@ -3844,15 +3844,15 @@ class CG3BodySimulation(Simulation):
                            'p-b': {'k': 1000,       'r0': 1.00},     # Original k:1000
                            'b-b': {'k': 1000,       'r0': 0.34},     # Original k:1000
 
-                           'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
-                           'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
                            'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 1000  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
-                           'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-cross-angle': {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-soft-angle':  {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
                            'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
                                                                                    #          k:500 (axis-angle:1000)
@@ -4005,7 +4005,7 @@ class CG3BodySimulation(Simulation):
                                            )
 
     def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=5,
-                             simulation_steps=1e6, final_steps=1e7, dt=0.001):
+                             simulation_steps=1e5, final_steps=1e7, dt=0.001):
         '''
         Simple folding protocol
         '''
@@ -4015,6 +4015,8 @@ class CG3BodySimulation(Simulation):
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+        # Disable bb-potentials
+        self.disable_bb_potentials()
         try:
             for i in range(num_steps):
                 color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
@@ -4143,6 +4145,9 @@ class CG3BodySimulation(Simulation):
 
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        # Disable bb-potentials
+        self.disable_bb_potentials()
 
         try:
             for i in range(num_steps):
@@ -4280,6 +4285,26 @@ class CG3BodySimulation(Simulation):
         self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
         self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
 
+    def disable_bb_potentials(self):
+        '''
+        Disable all bb potentials setting spring constants t0 0
+        '''
+        self.update_harmonic_angle('b-b-soft-angle', spring_constant=0)
+        self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+
+        self.update_harmonic_bond('b-b-soft', spring_constant=0)
+        self.update_harmonic_bond('b-b-cross', spring_constant=0)
+
+    def enable_bb_potentials(self, spring_constant=1000):
+        '''
+        Enable bb potentials setting the right spring constants
+        '''
+        self.update_harmonic_angle('b-b-soft-angle', spring_constant=spring_constant)
+        self.update_harmonic_angle('b-b-cross-angle', spring_constant=spring_constant)
+
+        self.update_harmonic_bond('b-b-soft', spring_constant=spring_constant)
+        self.update_harmonic_bond('b-b-cross', spring_constant=spring_constant)
+
     def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
         '''
         Update single harmonic bond
@@ -4290,7 +4315,7 @@ class CG3BodySimulation(Simulation):
         if spring_distance is not None:
             self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
 
-    def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
+    def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
@@ -4936,8 +4961,9 @@ def main():
         # Write vmd init file
         CG3B_simulation.start_vmd()
 
-    # Expand the system to prevent particle collisions
-    CG3B_simulation.expand_simulation(2.0)
+    # Expand the system to prevent particle collisions if the system is a single body structure
+    if len(new_origami.rigid_bodies) == 1:
+        CG3B_simulation.expand_simulation(2.0)
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
