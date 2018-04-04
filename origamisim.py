@@ -3052,7 +3052,7 @@ class RigidBodySimulation(Simulation):
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                color_print('ENERGY: %.2e' % (potential_energy))
+                color_print('ENERGY: %e' % (potential_energy))
 
         except RuntimeError as err:
             # Catch error
@@ -3856,15 +3856,15 @@ class CG3BodySimulation(Simulation):
                            'p-b': {'k': 1000,       'r0': 1.00},     # Original k:1000
                            'b-b': {'k': 1000,       'r0': 0.34},     # Original k:1000
 
-                           'b-b-cross': {'k': 1000, 'r0': 2.68},     # Original k:2000 r0:2.68
-                           'b-b-soft':  {'k': 1000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
                            'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 1000  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'b-b-cross-angle': {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
-                           'b-b-soft-angle':  {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
                            'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
                                                                                    #          k:500 (axis-angle:1000)
@@ -3899,6 +3899,9 @@ class CG3BodySimulation(Simulation):
         # Reset the fire minimizer
         self.mode_minimize_fire.reset()
 
+        # Store the energies
+        self.minimize_energies = []
+        self.minimize_numsteps = []
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
@@ -3910,7 +3913,11 @@ class CG3BodySimulation(Simulation):
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                color_print('ENERGY: %.2e' % (potential_energy))
+                color_print('ENERGY: %e' % (potential_energy))
+
+                # Append number of energy and number of steps to the list
+                self.minimize_energies.append(potential_energy)
+                self.minimize_numsteps.append(chunk_steps)
 
         except RuntimeError as err:
             # Catch error
@@ -4066,8 +4073,8 @@ class CG3BodySimulation(Simulation):
                 self.update_harmonic_bond('p-p-cross', spring_constant=0)
                 self.update_harmonic_bond('p-p-soft',  spring_constant=0)
 
-                self.update_harmonic_angle('b-b-cross-angle', spring_constant=1000)
-                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=1000)
+                self.update_harmonic_angle('b-b-cross-angle', spring_constant=2000)
+                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=2000)
 
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
@@ -4508,7 +4515,7 @@ class CG3BodySimulation(Simulation):
     def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
 
         self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
-                                                                  ftol=1e-2, Etol=1e-7)
+                                                                  ftol=1e-2, Etol=1e-7)  # Original ftol=1e-2, Etol=1e-7
         self.mode_minimize_fire.reset()
 
         if include_crossover:
@@ -4984,7 +4991,7 @@ def main():
 
     # Expand the system to prevent particle collisions if the system is a single body structure
     if len(new_origami.rigid_bodies) == 1:
-        CG3B_simulation.expand_simulation(2.0)
+        CG3B_simulation.expand_simulation(1.0)
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
