@@ -1377,7 +1377,10 @@ class Origami:
                 type_b_atom, type_b_rb, type_b_vh = particle_type_b.split('.')
 
                 # 1. Add bases within the same rigid body
-                if(type_a_atom == 'base' and type_b_atom == 'base'):
+                if(type_a_atom == 'base' and type_b_atom == 'base' and
+                   type_a_rb == type_b_rb and
+                   type_a_vh in self.vh_neighbor_map and
+                   type_b_vh in self.vh_neighbor_map[type_a_vh]):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
@@ -3035,13 +3038,22 @@ class RigidBodySimulation(Simulation):
         # 2. Set the minimizer
         self.set_nve_simulation_settings(time_step=time_step)
 
+        # 3. Reset minimizer
+        self.mode_minimize_fire.reset()
+
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged():
+                    color_print('RB STEP: MINIMIZE CONVERGED')
                     break
 
                 self.folding_protocol_run_upto(nve_steps=chunk_steps)
+
+                # Get energy
+                potential_energy = self.mode_minimize_fire.get_energy()
+                color_print('ENERGY: %.2e' % (potential_energy))
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3896,6 +3908,10 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+                # Get energy
+                potential_energy = self.mode_minimize_fire.get_energy()
+                color_print('ENERGY: %.2e' % (potential_energy))
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -4004,12 +4020,11 @@ class CG3BodySimulation(Simulation):
                                            dihedral_types=['backbone-dihedral']
                                            )
 
-    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=5,
+    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
                              simulation_steps=1e5, final_steps=1e7, dt=0.001):
         '''
         Simple folding protocol
         '''
-
         color_print('CG3B SINGLE-STEP PROTOCOL')
 
         # Set box size
@@ -4025,43 +4040,8 @@ class CG3BodySimulation(Simulation):
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
             self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps,
-                                           include_crossover=True)
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def minimize_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=5,
-                          simulation_steps=1e6, final_steps=1e7, dt=0.001):
-        '''
-        Simple folding protocol
-        '''
-        color_print('CG3B MINIMIZE PROTOCOL')
-
-        # Set box size
-        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-        try:
-            # Simulation times
-            simulation_times = self.partition_simulation_times(simulation_steps, self.unit_steps)
-
-            # Set the minimizer
-            self.set_nve_simulation_settings(time_step=dt, include_crossover=True)
-            for chunk_steps in simulation_times:
-                # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged():
-                    color_print('CG3B STEP: MINIMIZE CONVERGED')
-                    break
-
-                self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            # Finally go for a longer run
-            color_print('CG3B FINAL LONG STEP')
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
-            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -4135,69 +4115,110 @@ class CG3BodySimulation(Simulation):
             # Catch error
             self.catch_sim_error(err)
 
-    def multi_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
-                            simulation_steps=1e5, final_steps=1e7):
+    def multi_step_simulate_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
+                                     simulation_steps=1e6, final_steps=1e6, dt=0.0001):
         '''
-        Protocol that facilititates quick observation of bending
+        Multistep minimization protocol
         '''
 
-        color_print('CG3B MULTI-STEP PROTOCOL')
-
+        color_print('CG3B MULTI STEP SIMULATE PROTOCOL')
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-        # Disable bb-potentials
-        self.disable_bb_potentials()
-
         try:
             for i in range(num_steps):
-                # 1. Disable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS OFF-CROSSOVERS ON' % (i+1))
 
+                # 1. Turn off p-p-cross and p-p-soft bonds
+                #    Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (i+1))
                 self.disable_harmonic_dihedrals()
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5,
-                                               include_crossover=True)
+                self.update_harmonic_bond('p-p-cross', spring_constant=0)
+                self.update_harmonic_bond('p-p-soft',  spring_constant=0)
+
+                self.update_harmonic_angle('b-b-cross-angle', spring_constant=1000)
+                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=1000)
+
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps,
-                                               include_crossover=True)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 2. Enable harmonic dihedrals without crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS OFF' % (i+1))
+                # 2. Turn on p-p-cross and p-p-soft bonds
+                color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (i+1))
+
+                self.update_harmonic_bond('p-p-cross', spring_constant=1000)
+                self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
+
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                # 3. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P OFF' % (i+1))
+
+                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
                 self.enable_harmonic_dihedrals()
 
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
-                self.folding_protocol_run_upto(nvt_steps=1e5,
-                                               include_crossover=False)
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps,
-                                               include_crossover=False)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 4.Run with harmonic dihedrals including crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
+                # 4. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P ON' % (i+1))
+                self.update_harmonic_bond('p-p-rigid', spring_constant=1000.0)
 
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5,
-                                               include_crossover=True)
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps,
-                                               include_crossover=True)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                # 5. Include all particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
+
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            # 3. Turn off b-b-cross and b-b-soft bonds
+            color_print('b-b-cross & b-b-soft OFF')
+
+            self.update_harmonic_bond('b-b-cross', spring_constant=0)
+            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
+
+            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
+
+            self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
 
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps,
-                                           include_crossover=True)
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -4967,23 +4988,26 @@ def main():
 
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_protocol(box_scale=cg_lj_box_scale,
-                                            buffer_distance=cg_lj_buffer_distance,
-                                            num_steps=cg3b_nitr,
-                                            simulation_steps=cg3b_nsteps,
-                                            final_steps=cg3b_fsteps)
+        CG3B_simulation.multi_step_simulate_protocol(box_scale=cg_lj_box_scale,
+                                                     buffer_distance=cg_lj_buffer_distance,
+                                                     num_steps=cg3b_nitr,
+                                                     simulation_steps=cg3b_nsteps,
+                                                     final_steps=cg3b_fsteps,
+                                                     dt=0.0001)
     elif cg3b_protocol == 'single':
         CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
                                              buffer_distance=cg_lj_buffer_distance,
                                              num_steps=cg3b_nitr,
                                              simulation_steps=cg3b_nsteps,
-                                             final_steps=cg3b_fsteps)
+                                             final_steps=cg3b_fsteps,
+                                             dt=0.001)
     elif cg3b_protocol == 'minimize':
         CG3B_simulation.multi_step_minimize_protocol(box_scale=cg_lj_box_scale,
                                                      buffer_distance=cg_lj_buffer_distance,
                                                      num_steps=cg3b_nitr,
                                                      simulation_steps=cg3b_nsteps,
-                                                     final_steps=cg3b_fsteps)
+                                                     final_steps=cg3b_fsteps,
+                                                     dt=0.001)
 
     if vmd_on:
         # Kill vmd
