@@ -1378,9 +1378,7 @@ class Origami:
 
                 # 1. Add bases within the same rigid body
                 if(type_a_atom == 'base' and type_b_atom == 'base' and
-                   type_a_rb == type_b_rb and
-                   type_a_vh in self.vh_neighbor_map and
-                   type_b_vh in self.vh_neighbor_map[type_a_vh]):
+                   int(type_a_rb) >= 0 and int(type_b_rb) >= 0):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
@@ -3863,8 +3861,8 @@ class CG3BodySimulation(Simulation):
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
-                           'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-cross-angle': {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-soft-angle':  {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
                            'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
                                                                                    #          k:500 (axis-angle:1000)
@@ -4066,39 +4064,21 @@ class CG3BodySimulation(Simulation):
         try:
             for i in range(num_steps):
 
-                # 1. Turn off p-p-cross and p-p-soft bonds
-                #    Disable harmonic dihedrals
-                color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (i+1))
+                # 1. Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
                 self.disable_harmonic_dihedrals()
-                self.update_harmonic_bond('p-p-cross', spring_constant=0)
-                self.update_harmonic_bond('p-p-soft',  spring_constant=0)
-
-                self.update_harmonic_angle('b-b-cross-angle', spring_constant=2000)
-                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=2000)
 
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
-                # 2. Turn on p-p-cross and p-p-soft bonds
-                color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (i+1))
-
-                self.update_harmonic_bond('p-p-cross', spring_constant=1000)
-                self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-                # 3. Enable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P OFF' % (i+1))
-
-                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
+                # 2. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
                 self.enable_harmonic_dihedrals()
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
 
-                # 4. Enable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P ON' % (i+1))
-                self.update_harmonic_bond('p-p-rigid', spring_constant=1000.0)
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
 
                 # 5. Include all particles
                 color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
+
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # 3. Turn off b-b-cross and b-b-soft bonds
@@ -4135,15 +4115,9 @@ class CG3BodySimulation(Simulation):
         try:
             for i in range(num_steps):
 
-                # 1. Turn off p-p-cross and p-p-soft bonds
-                #    Disable harmonic dihedrals
-                color_print('CG3B STEP %2d: p-p-cross & p-p-soft OFF - DIHEDRALS OFF' % (i+1))
+                # 1.Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
                 self.disable_harmonic_dihedrals()
-                self.update_harmonic_bond('p-p-cross', spring_constant=0)
-                self.update_harmonic_bond('p-p-soft',  spring_constant=0)
-
-                self.update_harmonic_angle('b-b-cross-angle', spring_constant=1000)
-                self.update_harmonic_angle('b-b-soft-angle',  spring_constant=1000)
 
                 self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -4153,24 +4127,8 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 2. Turn on p-p-cross and p-p-soft bonds
-                color_print('CG3B STEP %2d: p-p-cross & p-p-soft ON' % (i+1))
-
-                self.update_harmonic_bond('p-p-cross', spring_constant=1000)
-                self.update_harmonic_bond('p-p-soft',  spring_constant=1000)
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 3. Enable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P OFF' % (i+1))
-
-                self.update_harmonic_bond('p-p-rigid', spring_constant=0.0)
+                # 2. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
                 self.enable_harmonic_dihedrals()
 
                 self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
@@ -4181,19 +4139,7 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 4. Enable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF - P-P ON' % (i+1))
-                self.update_harmonic_bond('p-p-rigid', spring_constant=1000.0)
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=False)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 5. Include all particles
+                # 3. Include all particles
                 color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
 
                 self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
@@ -4515,7 +4461,7 @@ class CG3BodySimulation(Simulation):
     def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
 
         self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
-                                                                  ftol=1e-2, Etol=1e-7)  # Original ftol=1e-2, Etol=1e-7
+                                                                  ftol=1e-2, Etol=1e-7)
         self.mode_minimize_fire.reset()
 
         if include_crossover:
@@ -4678,9 +4624,9 @@ def main():
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=3)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
-                        help="Final number of steps for the CG3B multistep protocol", default=1e6)
+                        help="Final number of steps for the CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
 
