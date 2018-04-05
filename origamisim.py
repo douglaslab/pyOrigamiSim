@@ -216,11 +216,11 @@ class Origami:
                 # Make the nucleotide group visited
                 new_nucleotide_group.visited = True
 
-                # Prepare the rigid connections
-                rigid_connections = new_nucleotide_group.get_rigid_connected_groups()
+                # Prepare the connections
+                connections = new_nucleotide_group.get_rigid_connected_groups()
 
                 # Extend the group with rigid connections
-                stack.extend(set(rigid_connections) - visited)
+                stack.extend(set(connections) - visited)
 
         return list(visited)
 
@@ -517,6 +517,12 @@ class Origami:
         self.num_skips['dsDNA'] /= 2
         self.num_inserts['dsDNA'] /= 2
 
+    def get_dsDNA_skips_inserts(self):
+        '''
+        Get total number of dsDNA skips and inserts
+        '''
+        return self.num_skips['dsDNA']+self.num_inserts['dsDNA']
+
     def create_nucleotide_groups(self):
         '''
         Create nucleotide groups
@@ -690,6 +696,8 @@ class Origami:
                     new_forward_nucleotide.key       = nucleotide_key
                     new_forward_nucleotide.coordinates['phosphate'] = current_nucleotide.coordinates['phosphate'].copy()
                     new_forward_nucleotide.coordinates['base']      = current_nucleotide.coordinates['base'].copy()
+                    new_forward_nucleotide.origami = self
+                    new_forward_nucleotide.oligo   = current_nucleotide.oligo
 
                     # Update the z-axis for the inserted nucleotide
                     new_forward_nucleotide.coordinates['phosphate'][2] += self.rise_per_bp
@@ -743,10 +751,12 @@ class Origami:
                 # Make the final connections
                 if current_direction == 1:
                     current_nucleotide.next_nucleotide  = next_nucleotide
-                    next_nucleotide.prev_nucleotide     = current_nucleotide
+                    if next_nucleotide:
+                        next_nucleotide.prev_nucleotide     = current_nucleotide
                 else:
                     current_nucleotide.prev_nucleotide  = previous_nucleotide
-                    previous_nucleotide.next_nucleotide = current_nucleotide
+                    if previous_nucleotide:
+                        previous_nucleotide.next_nucleotide = current_nucleotide
 
                 # Update previous nucleotide
                 previous_nucleotide = new_current_nucleotide
@@ -834,8 +844,8 @@ class Origami:
 
         # Get the current and neighbor keys
         if current_key and neighbor_key:
-            current_idNum, current_idx, current_direction = current_key
-            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key
+            current_idNum, current_idx, current_direction = current_key[:3]
+            neighbor_idNum, neighbor_idx, neighbor_direction = neighbor_key[:3]
         else:
             return False
 
@@ -1366,15 +1376,15 @@ class Origami:
                 # Parse particle type b
                 type_b_atom, type_b_rb, type_b_vh = particle_type_b.split('.')
 
-                # 1. Add bases in neighbor helices with the same
+                # 1. Add bases within the same rigid body
                 if(type_a_atom == 'base' and type_b_atom == 'base' and
-                   type_a_rb == type_b_rb and int(type_b_vh) in self.vh_neighbor_map[int(type_a_vh)]):
+                   int(type_a_rb) >= 0 and int(type_b_rb) >= 0):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['h-h'].append([particle_type_a, particle_type_b])
                 # 2. Add phosphate interactions between different rigid bodies
                 elif(type_a_atom == 'phosphate' and type_b_atom == 'phosphate' and
-                     not type_a_rb == type_b_rb):
+                     not int(type_a_rb) == int(type_b_rb)):
 
                     # Add interaction to list
                     self.CG3B_simulation.lj_map['p-p'].append([particle_type_a, particle_type_b])
@@ -1386,8 +1396,8 @@ class Origami:
                     self.CG3B_simulation.lj_map['p-b'].append([particle_type_a, particle_type_b])
 
         # Finally add the self soft body interactions
-        self.CG3B_simulation.lj_map['p-p'].append(['phosphate.-1', 'phosphate.-1'])
-        self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1', 'base.-1.-1'])
+        self.CG3B_simulation.lj_map['p-p'].append(['phosphate.-1.-1', 'phosphate.-1.-1'])
+        self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1.-1', 'base.-1.-1'])
         self.CG3B_simulation.lj_map['b-b'].append(['base.-1.-1', 'base.-1.-1'])
 
     def prepare_CG3B_particles(self):
@@ -1507,6 +1517,9 @@ class Origami:
         # Crossover particles
         self.CG3B_simulation.crossover_particles = []
 
+        # Soft connection particles
+        self.CG3B_simulation.soft_particles = []
+
         # Expansion factor
         self.CG3B_simulation.expansion_factor = 1.0
 
@@ -1518,24 +1531,40 @@ class Origami:
                 # Get the forward connection
                 forward_connection = current_nucleotide.forward_connection
 
+                # Current and next nucleotide groups
+                current_group = forward_connection.current_nucleotide.nucleotide_group if forward_connection else None
+                next_group = forward_connection.next_nucleotide.nucleotide_group if forward_connection else None
+
                 # 1. Create phosphate-phosphate bond
                 if forward_connection:
 
                     # Get the simulation particle ids
-                    current_particle_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
-                    next_particle_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
+                    next_phosphate_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
 
+                    current_base_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
                     # Add the phosphate bond to dictionary
                     if forward_connection.type == 'rigid':
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-rigid"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-rigid"
                     elif forward_connection.type == 'cross':
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-cross"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-cross"
+                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-cross"
 
                         #  Add crossover particles to list
-                        self.CG3B_simulation.crossover_particles.append(current_particle_id)
-                        self.CG3B_simulation.crossover_particles.append(next_particle_id)
+                        self.CG3B_simulation.crossover_particles.append(current_phosphate_id)
+                        self.CG3B_simulation.crossover_particles.append(next_phosphate_id)
                     else:
-                        self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "p-p-soft"
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-soft"
+
+                        #  Add soft particles to list
+                        self.CG3B_simulation.soft_particles.append(current_phosphate_id)
+                        self.CG3B_simulation.soft_particles.append(next_phosphate_id)
+
+                        # Make b-b-soft connections only between dsDNA segments
+                        if(current_group and next_group and
+                           current_group.type == 'dsDNA' and next_group.type == 'dsDNA'):
+                            self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
 
                 # 2. Create base-base bond
                 if forward_connection and forward_connection.type == 'rigid':
@@ -1634,6 +1663,31 @@ class Origami:
                     self.CG3B_simulation.harmonic_angles[(next_base_id,
                                                           current_base_id,
                                                           current_phosphate_id)] = "b-b-p-angle"
+                elif(forward_connection and reverse_connection and forward_connection.type == 'cross' and
+                     reverse_connection.next_nucleotide.nucleotide_group.type == 'dsDNA'):
+
+                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    # Add the base-base-base bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                          current_base_id,
+                                                          next_base_id)] = "b-b-cross-angle"
+                # Add b-b-soft-angle only if all three consecutive nucleotide groups are dsDNA
+                elif(forward_connection and reverse_connection and forward_connection.type == 'soft' and
+                     forward_connection.current_nucleotide.nucleotide_group.type == 'dsDNA' and
+                     forward_connection.next_nucleotide.nucleotide_group.type == 'dsDNA' and
+                     reverse_connection.next_nucleotide.nucleotide_group.type == 'dsDNA'):
+
+                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
+                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                    # Add the base-base-base bond to dictionary
+                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                          current_base_id,
+                                                          next_base_id)] = "b-b-soft-angle"
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -1959,6 +2013,13 @@ class NucleotideGroup:
         return [connection.next_nucleotide_group for connection in self.connections
                 if connection.type in ['rigid', 'cross']]
 
+    def get_soft_connected_groups(self):
+        '''
+        Return soft connected nucleotide groups
+        '''
+        return [connection.next_nucleotide_group for connection in self.connections
+                if connection.type == 'soft']
+
     def initialize(self):
         '''
         Calculate center of mass and moment intertia
@@ -2257,8 +2318,23 @@ class Simulation:
 
         # Integrator parameters
         self.mode_standard           = None
+        self.mode_minimize_fire      = None
+
+        self.nve                     = None
         self.nvt                     = None
         self.langevin                = None
+
+        # Minimization parameters
+        self.unit_steps              = 1e3
+
+    def partition_simulation_times(self, total_time, unit_time=1000):
+        '''
+        Partition simulation times into chunks
+        '''
+        n_chunks  = int(total_time/unit_time)
+        left_over = total_time - unit_time*n_chunks
+
+        return n_chunks*[unit_time] + [left_over]
 
     def start_vmd(self, start_file=None):
         '''
@@ -2341,15 +2417,34 @@ class Simulation:
         '''
         self.logger.disable()
 
-    def scale_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+    def scale_cuboid_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
         '''
         Adaptive box scaling based on system dimensions
         '''
+        # Determine system dimensions
+        self.determine_dimensions()
+
         # Get system dimensions
         new_L = np.array(self.get_dimensions())
 
         # Set a cuboid box
         self.set_cuboid_box(lj_box_scale*new_L+lj_buffer_distance)
+
+    def scale_cube_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
+        '''
+        Adaptive box scaling based on system dimensions
+        '''
+        # Determine system dimensions
+        self.determine_dimensions()
+
+        # Get system dimensions
+        new_L = np.array(self.get_dimensions())
+
+        # Create max dimension cube
+        max_L = np.max(new_L)*np.ones(3)
+
+        # Set a cuboid box
+        self.set_cuboid_box(lj_box_scale*max_L+lj_buffer_distance)
 
     def get_particle_density(self):
         '''
@@ -2417,6 +2512,12 @@ class Simulation:
         '''
         return self.current_Lmax
 
+    def get_max_dimension(self):
+        '''
+        Get maximum dimension
+        '''
+        return self.max_current_Lmax
+
     def determine_dimensions(self):
         '''
         Determine system dimensions in x,y,z
@@ -2427,6 +2528,9 @@ class Simulation:
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
                              np.min(self.current_particle_positions, axis=0))
 
+        # Get the maximum value of current Lmax
+        self.max_current_Lmax = np.max(self.current_Lmax)
+
     def set_particle_diameter(self):
         '''
         Set particle diameter
@@ -2434,6 +2538,27 @@ class Simulation:
         # Fix diameters for visualization
         for i in range(0, len(self.system.particles)):
             self.system.particles[i].diameter = self.particle_diameters[i]
+
+    def initialize_velocities(self, kT=1.0):
+        '''
+        Initialize particle velocities
+        '''
+
+        # Fix diameters for visualization
+        for i in range(0, len(self.system.particles)):
+
+            # Get particle masses
+            mass = self.system.particles[i].mass
+            vel_mean = np.sqrt(2.0*kT/(3*mass))
+            vel_std  = np.sqrt(3.0*kT/mass)
+
+            # Velocity direction
+            vel_direction = 1.0
+            if np.random.random() < 0.5:
+                vel_direction = -1.0
+
+            # Assign velocities
+            self.system.particles[i].velocity = vel_direction*np.random.normal(vel_mean, vel_std, 3)
 
     def expand_box(self, scale=2.0):
         '''
@@ -2454,7 +2579,7 @@ class Simulation:
         '''
         # 1. Expand particle positions
         for particle in self.system.particles:
-            particle.position = scale*np.array(particle.position)
+            particle.position = np.array([scale, scale, 1])*np.array(particle.position)
 
         # 2. Update box size
         self.expand_box(scale)
@@ -2475,27 +2600,27 @@ class Simulation:
         '''
         Add a cube wall
         '''
-        self.wallstructure.add_plane(origin=(L, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(-0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, L, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -L, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0.5*L, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, -0.5*L, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, 0, L), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -L), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, 0.5*L), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, -0.5*L), normal=(0, 0, 0), inside=True)
 
     def add_cuboid_wall(self, Lx, Ly, Lz):
         '''
         Add a cuboid wall
         '''
-        self.wallstructure.add_plane(origin=(Lx, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-Lx, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(-0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, Ly, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -Ly, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0.5*Ly, 0), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, -0.5*Ly, 0), normal=(0, 0, 0), inside=True)
 
-        self.wallstructure.add_plane(origin=(0, 0, Lz), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -Lz), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, 0.5*Lz), normal=(0, 0, 0), inside=True)
+        self.wallstructure.add_plane(origin=(0, 0, -0.5*Lz), normal=(0, 0, 0), inside=True)
 
     def delete_sphere_wall(self):
         '''
@@ -2706,39 +2831,51 @@ class Simulation:
         self.trajectory     = gsd.hoomd.open(self.gsd_filename, 'rb')
         self.final_snapshot = self.trajectory[-1]
 
-    def folding_protocol_run_upto(self, nvt_steps=1e6, langevin_steps=1e6):
+    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
         Folding protocol run upto
         '''
+        # 1. Use nve integrator
+        if nve_steps > 0:
+            self.num_steps += nve_steps
 
-        # 1. Use nvt integrator
-        if nvt_steps:
+            self.nve.enable()
+            run_upto(self.num_steps)
+            self.nve.disable()
+
+        # 2. Use nvt integrator
+        if nvt_steps > 0:
             self.num_steps += nvt_steps
 
             self.nvt.enable()
             run_upto(self.num_steps)
             self.nvt.disable()
 
-        # 2. Use langevin integrator
-        if langevin_steps:
+        # 3. Use langevin integrator
+        if langevin_steps > 0:
             self.num_steps += langevin_steps
 
             self.langevin.enable()
             run_upto(self.num_steps)
             self.langevin.disable()
 
-    def folding_protocol_run(self, nvt_steps=1e6, langevin_steps=1e6):
+    def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
         Folding protocol run upto
         '''
+        # 1. Use nve integrator
+        if nve_steps:
+            self.nve.enable()
+            run(nve_steps)
+            self.nve.disable()
 
-        # 1. Use nvt integrator
+        # 2. Use nvt integrator
         if nvt_steps:
             self.nvt.enable()
             run(nvt_steps)
             self.nvt.disable()
 
-        # 2. Use langevin integrator
+        # 3. Use langevin integrator
         if langevin_steps:
 
             self.langevin.enable()
@@ -2789,10 +2926,8 @@ class Simulation:
                                      overwrite=overwrite_movie)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all particles
         if self.nvt is None:
@@ -2801,16 +2936,21 @@ class Simulation:
         self.nvt.disable()
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get all the particles
         if self.langevin is None:
             self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
 
         self.langevin.disable()
+
+    def set_nve_simulation_settings(self, time_step=0.001):
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
+
+        # Set the integrator
+        if self.nve is None:
+            self.nve = md.integrate.nve(group=group.all())
 
 
 class RigidBodySimulation(Simulation):
@@ -2849,11 +2989,6 @@ class RigidBodySimulation(Simulation):
                         'display resize 800 600',
                         'color Display Background white',
                         'mol delrep 0 top',
-                        'mol representation QuickSurf 1.2 0.5 0.5 High',
-                        'mol color ColorID 10',
-                        'mol selection {name phosphate}',
-                        'mol material Opaque',
-                        'mol addrep top',
                         'mol representation Bonds 0.1 12',
                         'mol color ColorID 0',
                         'mol selection {name phosphate or name base}',
@@ -2891,6 +3026,36 @@ class RigidBodySimulation(Simulation):
             color_print('Hoomd is built against CUDA version 9.x.' +
                         ' In order not to see this error, compile hoomd againds CUDA version 8.0')
 
+    def minimize(self, time_step=0.001, nve_steps=1e6):
+        '''
+        Minimization routine
+        '''
+        # Simulation times
+        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+
+        # 2. Set the minimizer
+        self.set_nve_simulation_settings(time_step=time_step)
+
+        # 3. Reset minimizer
+        self.mode_minimize_fire.reset()
+
+        try:
+            for chunk_steps in simulation_times:
+                # Check if the minimization has converged
+                if self.mode_minimize_fire.has_converged():
+                    color_print('RB STEP: MINIMIZE CONVERGED')
+                    break
+
+                self.folding_protocol_run_upto(nve_steps=chunk_steps)
+
+                # Get energy
+                potential_energy = self.mode_minimize_fire.get_energy()
+                color_print('ENERGY: %e' % (potential_energy))
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+
     def get_particle_density(self):
         '''
         Determine particle density inside the simulation box
@@ -2927,32 +3092,36 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Update box dimensions
-        current_dimensions = self.get_dimensions()
-        max_dimension      = max(current_dimensions)
+        self.determine_dimensions()
 
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
+
+        # Set cube box
         self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Create wall group
         self.create_wall_group()
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale*max_dimension)
+        self.add_cube_wall(box_scale*max_dimension)
 
         # Set harmonic bonds
         self.set_harmonic_bonds(rigid_spring_constant=1000.0)
         self.set_special_harmonic_bonds(spring_constant=0.0)
         self.set_dummy_bonds(spring_constant=0.0)
 
-        # Adjust the steps for a smooth relaxation
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
-
         color_print('RB SINGLE-BODY PROTOCOL')
         # Exception handling
         try:
             # 1, Set gaussian potentials
             self.set_gauss_potentials(epsilon=1000)
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 2. Turn on lj potentials at 1% strength
             self.disable_gauss_potentials()
@@ -2960,28 +3129,45 @@ class RigidBodySimulation(Simulation):
             self.update_lj_potentials(epsilon=0.01)
 
             self.set_nvt_simulation_settings(time_step=0.00001)
-            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 3. Set lj potentials at 10% strength
             self.update_lj_potentials(epsilon=0.1)
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 4. Increase strength of lj potentials and update all the potential parameters
             self.update_lj_potentials(epsilon=1.0)
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 5. Perform a quick run with the right settings for the potentials
             self.params_to_harmonic_bonds()
             self.params_to_lj_potentials()
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 6. Update simulation step size and run the simulation for longer time
             self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
             self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -2994,35 +3180,47 @@ class RigidBodySimulation(Simulation):
         '''
         Folding inside sphere protocol
         '''
+
+        color_print('RB MULTI-BODY PROTOCOL')
+
         # Create wall group
         self.create_wall_group()
 
-        # Add sphere wall
-        self.add_sphere_wall(radius=1.2*self.sphere_maximum_radius)
+        # Get sphere parameters
+        sphere_maximum_radius = self.get_sphere_maximum_radius()
+        sphere_nn_distance    = self.get_sphere_nn_distance()
 
-        color_print('RB MULTI-BODY PROTOCOL')
+        # Add sphere wall
+        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+
         # Step1. Start the RB simulation : Expand the system
         self.set_harmonic_bonds(soft_spring_constant=100.0)
-        self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.sphere_maximum_radius)
-        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=self.sphere_nn_distance)
+        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
         self.set_wall_potential(epsilon=1.0, sigma=3.0)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=None)
+        self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
-        self.set_special_pair_bonds(sigma=self.sphere_nn_distance, epsilon=0.1)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=None)
+        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
+
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
-        self.update_special_pair_bonds(sigma=1.5*self.sphere_nn_distance, epsilon=100)
-        self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
+
+        self.set_nvt_simulation_settings(time_step=0.0001)
+        self.folding_protocol_run_upto(nvt_steps=1e5)
+
+        self.set_langevin_simulation_settings(time_step=0.0001)
+        self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
         # Set the radius and nn-distance lists for iterative protocol
-        self.optim_radius_list      = np.linspace(self.sphere_maximum_radius, 0, num_steps+2)
-        self.optim_nn_distance_list = np.linspace(self.sphere_nn_distance, 0, num_steps+2)
+        self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
+        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
 
         color_print('RB COMPACTION STARTS')
         # Step3. Iterative folding
@@ -3038,12 +3236,23 @@ class RigidBodySimulation(Simulation):
             if self.min_interbody_distance < bond_tolerance:
                 break
 
+            # Get new radius and nn-distance
+            optim_radius = self.optim_radius_list[i+1]
+            optim_nn_distance = self.optim_nn_distance_list[i+1]
+
             # Bring rigid bodies closer and set smaller boxsize
             self.update_harmonic_bonds(soft_spring_constant=100.0)
-            self.set_dummy_bonds(spring_constant=100.0, r0_constant=self.optim_radius_list[i+1])
-            self.update_special_pair_bonds(sigma=self.optim_nn_distance_list[i+1], epsilon=100.0)
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
-            self.set_sphere_wall(radius=1.2*self.optim_radius_list[i+1])
+            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
+            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
+
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+
+            # Update the sphere wall
+            self.set_sphere_wall(radius=1.2*optim_radius)
 
         # Delete sphere wall
         self.delete_sphere_wall()
@@ -3058,20 +3267,18 @@ class RigidBodySimulation(Simulation):
         self.center_particles()
 
         # Change box dimensions
-        current_dimensions = self.get_dimensions()
-        max_dimension = max(current_dimensions)
+        self.determine_dimensions()
+
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
 
         self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
         # Add cube wall
-        self.add_cube_wall(0.5*box_scale)
+        self.add_cube_wall(box_scale*max_dimension)
 
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
-
-        # Adjust the langevin steps for a smooth relaxation
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.set_langevin_simulation_settings(time_step=0.0001)
 
         # Set error handling for CUDA memory and particle escaping box
         try:
@@ -3079,44 +3286,191 @@ class RigidBodySimulation(Simulation):
             color_print('RB GAUSS POTENTIALS ON')
             self.set_gauss_potentials(epsilon=1000.0)
 
-            # Do a final run
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps)
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            # Disable gauss potentials
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+
             self.disable_gauss_potentials()
 
             # 2. Turn lj potentials on
             color_print('RB LJ POTENTIALS ON')
+
             self.set_lj_potentials()
 
             # Keep the LJ 1% as strong for start
             self.update_lj_potentials(epsilon=0.01)
 
-            # Adjust the nvt and langevin steps for a smooth relaxation
             self.set_nvt_simulation_settings(time_step=0.00001)
-            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            # Do a final run
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 3. Keep the LJ 10% as strong for start
             self.update_lj_potentials(epsilon=0.1)
 
-            # Do a final run
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 4. Update potential parameters from dictionary
             self.params_to_lj_potentials()
             self.params_to_harmonic_bonds()
 
-            # Do a run
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=1e5)
+            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.00001)
+            self.folding_protocol_run_upto(langevin_steps=1e5)
 
             # 5. Do a final run
             self.set_nvt_simulation_settings(time_step=0.0001)
-            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=simulation_steps)
 
-            self.folding_protocol_run_upto(nvt_steps=simulation_steps, langevin_steps=final_steps)
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=final_steps)
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+        finally:
+            color_print('Completed RB simulation. Moving to CG3B simulation')
+
+    def minimize_protocol(self, box_scale=2.0, buffer_distance=10.0,
+                          num_steps=10, bond_tolerance=10.0,
+                          simulation_steps=1e5, final_steps=1e6):
+        '''
+        Folding inside sphere protocol
+        '''
+
+        color_print('RB MINIMIZE PROTOCOL')
+
+        # Create wall group
+        self.create_wall_group()
+
+        # Get sphere parameters
+        sphere_maximum_radius = self.get_sphere_maximum_radius()
+        sphere_nn_distance    = self.get_sphere_nn_distance()
+
+        # Add sphere wall
+        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+
+        # Step1. Start the RB simulation : Expand the system
+        self.set_harmonic_bonds(soft_spring_constant=100.0)
+        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_wall_potential(epsilon=1.0, sigma=3.0)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Step2. Turn off special harmonic bonds and switch to special pair bonds
+        self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
+        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
+        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
+
+        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Set the radius and nn-distance lists for iterative protocol
+        self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
+        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
+
+        color_print('RB COMPACTION STARTS')
+        # Step3. Iterative folding
+        for i in range(num_steps):
+
+            # Read distances and get the minimum interbody distance
+            self.read_distances()
+            self.get_min_max_interbody_distances()
+
+            color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
+
+            # If minimum interbody distance is smaller than the cutoff value, quit
+            if self.min_interbody_distance < bond_tolerance:
+                break
+
+            # Get new radius and nn-distance
+            optim_radius = self.optim_radius_list[i+1]
+            optim_nn_distance = self.optim_nn_distance_list[i+1]
+
+            # Bring rigid bodies closer and set smaller boxsize
+            self.update_harmonic_bonds(soft_spring_constant=100.0)
+            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
+            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
+
+            self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+            # Update the sphere wall
+            self.set_sphere_wall(radius=1.2*optim_radius)
+
+        # Delete sphere wall
+        self.delete_sphere_wall()
+
+        # Turn off special bonds
+        self.disable_special_pair_bonds()
+
+        # Turn off dummy bonds
+        self.set_dummy_bonds(spring_constant=0.0)
+
+        # Center particles
+        self.center_particles()
+
+        # Change box dimensions
+        self.determine_dimensions()
+
+        # Get max dimension
+        max_dimension = self.get_max_dimension()
+
+        self.set_cube_box(box_scale*max_dimension+buffer_distance)
+
+        # Add cube wall
+        self.add_cube_wall(box_scale*max_dimension)
+
+        # Update harmonic spring potentials
+        self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
+
+        # Set error handling for CUDA memory and particle escaping box
+        try:
+            # 1. Set gaussian potentials
+            color_print('RB GAUSS POTENTIALS ON')
+            self.set_gauss_potentials(epsilon=1000.0)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            self.disable_gauss_potentials()
+
+            # 2. Turn lj potentials on
+            color_print('RB LJ POTENTIALS ON')
+
+            self.set_lj_potentials()
+
+            # Keep the LJ 1% as strong for start
+            self.update_lj_potentials(epsilon=0.01)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 3. Keep the LJ 10% as strong for start
+            self.update_lj_potentials(epsilon=0.1)
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 4. Update potential parameters from dictionary
+            self.params_to_lj_potentials()
+            self.params_to_harmonic_bonds()
+
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+            # 5. Do a final run
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=final_steps)
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3141,6 +3495,18 @@ class RigidBodySimulation(Simulation):
         # Assign the values to class parameters
         self.sphere_maximum_radius = maximum_radius
         self.sphere_nn_distance    = nn_distance
+
+    def get_sphere_maximum_radius(self):
+        '''
+        Get sphere maximum radius
+        '''
+        return self.sphere_maximum_radius
+
+    def get_sphere_nn_distance(self):
+        '''
+        Get sphere nn distance
+        '''
+        return self.sphere_nn_distance
 
     def get_min_max_interbody_distances(self):
         '''
@@ -3413,10 +3779,8 @@ class RigidBodySimulation(Simulation):
         self.lj_potential.disable()
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3436,10 +3800,7 @@ class RigidBodySimulation(Simulation):
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
         self.dummy_particle = group.type(type='dummy')
@@ -3457,6 +3818,26 @@ class RigidBodySimulation(Simulation):
 
         self.langevin.disable()
 
+    def set_nve_simulation_settings(self, time_step=0.0001):
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
+
+        # Get the first rigid body
+        self.dummy_particle = group.type(type='dummy')
+
+        # Get all the rigid body centers
+        self.rigid          = group.rigid_center()
+
+        # Get the non-rigid particle group
+        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
+
+        self.combined_group = group.union('combined_nve', self.rigid, self.non_rigid)
+
+        # Set the integrator
+        if self.nve is None:
+            self.nve = md.integrate.nve(group=self.combined_group)
+
+        self.nve.disable()
+
 
 class CG3BodySimulation(Simulation):
     '''
@@ -3467,26 +3848,78 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.745},   # Original k:1000
-                           'p-p-cross': {'k': 100, 'r0': 0.745},    # Original k:100
-                           'p-p-soft': {'k': 100, 'r0': 0.745},     # Original k:100
-                           'p-b': {'k': 1000, 'r0': 1.125},
-                           'b-b': {'k': 1000, 'r0': 0.34},
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.68},     # Original k:1000
+                           'p-p-cross': {'k': 1000, 'r0': 0.68},     # Original k:1000
+                           'p-p-soft':  {'k': 1000, 'r0': 0.68},     # Original k:1000
+                           'p-b': {'k': 1000,       'r0': 1.00},     # Original k:1000
+                           'b-b': {'k': 1000,       'r0': 0.34},     # Original k:1000
 
-                           'axis-angle': {'k': 1000, 'r0': np.pi},
-                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original r0: np.pi
-                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},
+                           'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
-                           'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},  # Before k:1 - Original k:1000
+                           'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 1000  r0: np.pi
+                           'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
+                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'lj-helix': {'k': 1.0, 'r0': 3.00},
-                           'lj-p-p': {'k': 1.0,   'r0': 0.6},
-                           'lj-p-b': {'k': 1.0,   'r0': 0.47},
-                           'lj-b-b': {'k': 1.0,   'r0': 0.34}}
+                           'b-b-cross-angle': {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-soft-angle':  {'k': 1000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+
+                           'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
+                                                                                   #          k:500 (axis-angle:1000)
+
+                           'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
+                           'lj-p-p':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:0.68
+                           'lj-p-b':   {'k': 1.0, 'r0': 1.000},
+                           'lj-b-b':   {'k': 1.0, 'r0': 0.000}}
 
         # Integrator parameters
+        self.nve = {True: None, False: None}
         self.nvt = {True: None, False: None}
         self.langevin = {True: None, False: None}
+
+        self.mode_minimize_fire = None
+
+        # Steps per unit of execution
+        self.unit_steps = 1e3
+
+    def minimize(self, time_step=0.001, nve_steps=1e6,
+                 box_scale=2.0, buffer_distance=10.0,
+                 include_crossover=True):
+        '''
+        Minimization routine
+        '''
+        # Simulation times
+        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+
+        # Set the minimizer
+        self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
+
+        # Reset the fire minimizer
+        self.mode_minimize_fire.reset()
+
+        # Store the energies
+        self.minimize_energies = []
+        self.minimize_numsteps = []
+        try:
+            for chunk_steps in simulation_times:
+                # Check if the minimization has converged
+                if self.mode_minimize_fire.has_converged():
+                    color_print('CG3B STEP: MINIMIZE CONVERGED')
+                    break
+                self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                # Get energy
+                potential_energy = self.mode_minimize_fire.get_energy()
+                color_print('ENERGY: %e' % (potential_energy))
+
+                # Append number of energy and number of steps to the list
+                self.minimize_energies.append(potential_energy)
+                self.minimize_numsteps.append(chunk_steps)
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
 
     def make_init_vmd(self, init_vmd_file, imd_port):
         '''
@@ -3585,83 +4018,160 @@ class CG3BodySimulation(Simulation):
                                                            Ly=math.ceil(self.expansion_factor*self.Lmax),
                                                            Lz=math.ceil(self.expansion_factor*self.Lmax)),
                                            particle_types=self.particle_types,
-                                           bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b'],
-                                           angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle'],
+                                           bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b',
+                                                       'b-b-soft', 'b-b-cross'],
+                                           angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle',
+                                                        'b-b-cross-angle', 'b-b-soft-angle'],
                                            dihedral_types=['backbone-dihedral']
                                            )
 
-    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, simulation_steps=1e6):
+    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
+                             simulation_steps=1e5, final_steps=1e7, dt=0.001):
         '''
         Simple folding protocol
         '''
+        color_print('CG3B SINGLE-STEP PROTOCOL')
 
         # Set box size
-        self.scale_box_adaptively(box_scale, buffer_distance)
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-        color_print('CG3B SINGLE-STEP PROTOCOL')
+        # Disable bb-potentials
+        self.disable_bb_potentials()
         try:
-            self.enable_harmonic_dihedrals()
-            self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            for i in range(num_steps):
+                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
+            # Finally go for a longer run
+            color_print('CG3B FINAL LONG STEP')
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
+
+    def multi_step_minimize_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
+                                     simulation_steps=1e6, final_steps=1e6, dt=0.001):
+        '''
+        Multistep minimization protocol
+        '''
+
+        color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
+        # Set box size
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        try:
+            for i in range(num_steps):
+
+                # 1. Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
+                self.disable_harmonic_dihedrals()
+
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+                # 2. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
+                self.enable_harmonic_dihedrals()
+
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
+
+                # 5. Include all particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
+
+                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # 3. Turn off b-b-cross and b-b-soft bonds
+            color_print('b-b-cross & b-b-soft OFF')
+
+            self.update_harmonic_bond('b-b-cross', spring_constant=0)
+            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
+
+            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
+
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # Finally go for a longer run
+            color_print('CG3B FINAL LONG STEP')
+
+            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps,
                                            include_crossover=True)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
 
-    def multi_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=2,
-                            simulation_steps=1e5, final_steps=1e7):
+    def multi_step_simulate_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
+                                     simulation_steps=1e6, final_steps=1e6, dt=0.0001):
         '''
-        Protocol that facilititates quick observation of bending
+        Multistep minimization protocol
         '''
 
+        color_print('CG3B MULTI STEP SIMULATE PROTOCOL')
         # Set box size
-        self.scale_box_adaptively(box_scale, buffer_distance)
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-        color_print('CG3B MULTI-STEP PROTOCOL')
         try:
             for i in range(num_steps):
-                # 1. Disable harmonic dihedrals
-                color_print('CG3B STEP %2d: DIHEDRALS OFF-CROSSOVERS ON' % (i+1))
+
+                # 1.Disable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
                 self.disable_harmonic_dihedrals()
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
-                                               include_crossover=True)
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # Update box size
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 2. Enable harmonic dihedrals without crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS OFF' % (i+1))
+                # 2. Enable harmonic dihedrals
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
                 self.enable_harmonic_dihedrals()
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=False)
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=False)
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
-                                               include_crossover=False)
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # Update box size
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=False)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 3.Run with harmonic dihedrals including crossover particles
-                color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
-                self.enable_harmonic_dihedrals()
-                self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
-                self.set_nvt_simulation_settings(time_step=0.0001, include_crossover=True)
+                # 3. Include all particles
+                color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
 
-                self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=simulation_steps,
-                                               include_crossover=True)
+                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # Update box size
-                self.scale_box_adaptively(box_scale, buffer_distance)
+                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            # 3. Turn off b-b-cross and b-b-soft bonds
+            color_print('b-b-cross & b-b-soft OFF')
+
+            self.update_harmonic_bond('b-b-cross', spring_constant=0)
+            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
+
+            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
+
+            self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # Finally go for a longer run
             color_print('CG3B FINAL LONG STEP')
-            self.folding_protocol_run_upto(nvt_steps=1e5, langevin_steps=final_steps,
-                                           include_crossover=True)
+
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -3737,16 +4247,62 @@ class CG3BodySimulation(Simulation):
                                              sigma=self.lj_sigma['b-b'],
                                              r_cut=self.lj_sigma['b-b']*2.0**(1.0/6))
 
-    def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
+    def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
         self.harmonic_bond = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-p-soft', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('b-b', k=rigid_spring_constant, r0=0.34)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.125)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
+
+    def disable_bb_potentials(self):
+        '''
+        Disable all bb potentials setting spring constants t0 0
+        '''
+        self.update_harmonic_angle('b-b-soft-angle', spring_constant=0)
+        self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
+
+        self.update_harmonic_bond('b-b-soft', spring_constant=0)
+        self.update_harmonic_bond('b-b-cross', spring_constant=0)
+
+    def enable_bb_potentials(self, spring_constant=1000):
+        '''
+        Enable bb potentials setting the right spring constants
+        '''
+        self.update_harmonic_angle('b-b-soft-angle', spring_constant=spring_constant)
+        self.update_harmonic_angle('b-b-cross-angle', spring_constant=spring_constant)
+
+        self.update_harmonic_bond('b-b-soft', spring_constant=spring_constant)
+        self.update_harmonic_bond('b-b-cross', spring_constant=spring_constant)
+
+    def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
+        '''
+        Update single harmonic bond
+        '''
+        if spring_constant is not None:
+            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+
+        if spring_distance is not None:
+            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
+
+    def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
 
     def params_to_harmonic_bonds(self):
         '''
@@ -3763,14 +4319,43 @@ class CG3BodySimulation(Simulation):
         self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
                                           r0=self.sim_params['p-b']['r0'])
 
+        self.harmonic_bond.bond_coeff.set('b-b-cross', k=self.sim_params['b-b-cross']['k'],
+                                          r0=self.sim_params['b-b-cross']['r0'])
+        self.harmonic_bond.bond_coeff.set('b-b-soft', k=self.sim_params['b-b-soft']['k'],
+                                          r0=self.sim_params['b-b-soft']['r0'])
+
     def set_harmonic_angles(self, spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
         self.harmonic_angle = md.angle.harmonic()
         self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+
+    def update_harmonic_angles(self, spring_constant=1000.0):
+        '''
+        Set harmonic bonds
+        '''
+        self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+
+    def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
+        '''
+        Update harmonic angle
+        '''
+        if spring_constant is not None:
+            self.harmonic_angle.angle_coeff.set(angle_name,  k=spring_constant)
+
+        if spring_angle is not None:
+            self.harmonic_angle.angle_coeff.set(angle_name,  t0=spring_angle)
 
     def params_to_harmonic_angles(self):
         '''
@@ -3782,6 +4367,11 @@ class CG3BodySimulation(Simulation):
                                             t0=self.sim_params['p-b-p-angle']['r0'])
         self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=self.sim_params['b-b-p-angle']['k'],
                                             t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
+                                            t0=self.sim_params['b-b-cross-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle', k=self.sim_params['b-b-soft-angle']['k'],
+                                            t0=self.sim_params['b-b-soft-angle']['r0'])
 
     def disable_harmonic_angles(self):
         '''
@@ -3803,11 +4393,10 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.harmonic_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
-    def update_harmonic_dihedrals(self, spring_constant=100.0):
+    def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
         Update harmonic dihedrals
         '''
-
         self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.harmonic_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
@@ -3832,11 +4421,9 @@ class CG3BodySimulation(Simulation):
         '''
         self.dtable.enable()
 
-    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False):
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3853,11 +4440,10 @@ class CG3BodySimulation(Simulation):
 
         self.nvt[include_crossover].disable()
 
-    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=False, rand_seed=42):
-        if self.mode_standard is None:
-            self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-        else:
-            self.mode_standard.set_params(dt=time_step, aniso=None)
+    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True,
+                                         rand_seed=42):
+
+        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         if include_crossover:
             self.final_group = group.all()
@@ -3870,44 +4456,84 @@ class CG3BodySimulation(Simulation):
 
         # Set the integrator
         if self.langevin[include_crossover] is None:
-            self.langevin[include_crossover] = md.integrate.langevin(group=self.final_group, kT=kT, seed=rand_seed)
+            self.langevin[include_crossover] = md.integrate.langevin(group=self.final_group, dscale=1, kT=kT, seed=rand_seed)
 
         self.langevin[include_crossover].disable()
 
-    def folding_protocol_run_upto(self, nvt_steps=1e6, langevin_steps=1e6, include_crossover=False):
+    def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
+
+        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
+                                                                  ftol=1e-2, Etol=1e-7)
+        self.mode_minimize_fire.reset()
+
+        if include_crossover:
+            self.final_group = group.all()
+        else:
+            # Crossover group
+            self.cross_group   = group.tag_list(name='cross_nve', tags=self.crossover_particles)
+
+            # Soft group
+            self.soft_group    = group.tag_list(name='soft_nve', tags=self.soft_particles)
+
+            # Get the non-rigid particle group
+            self.nocross_group = group.difference('nocross_nve', a=group.all(), b=self.cross_group)
+
+            # Get the non-rigid particle group
+            self.final_group   = group.difference('nocross_nosoft_nve', a=self.nocross_group, b=self.soft_group)
+        # Set the integrator
+        if self.nve[include_crossover] is None:
+            self.nve[include_crossover] = md.integrate.nve(group=self.final_group)
+
+        self.nve[include_crossover].disable()
+
+    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
         Folding protocol run upto
         '''
+        # 1. Use nve integrator
+        if nve_steps > 0:
+            self.num_steps += nve_steps
 
-        # 1. Use nvt integrator
-        if nvt_steps:
+            self.nve[include_crossover].enable()
+            run_upto(self.num_steps)
+            self.nve[include_crossover].disable()
+
+        # 2. Use nvt integrator
+        if nvt_steps > 0:
             self.num_steps += nvt_steps
 
             self.nvt[include_crossover].enable()
             run_upto(self.num_steps)
             self.nvt[include_crossover].disable()
 
-        # 2. Use langevin integrator
-        if langevin_steps:
+        # 3. Use langevin integrator
+        if langevin_steps > 0:
             self.num_steps += langevin_steps
 
             self.langevin[include_crossover].enable()
             run_upto(self.num_steps)
             self.langevin[include_crossover].disable()
 
-    def folding_protocol_run(self, nvt_steps=1e6, langevin_steps=1e6, include_crossover=False):
+    def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
         Folding protocol run upto
         '''
+        # 1. Use nve integrator
+        if nve_steps > 0:
+            self.num_steps += nve_steps
 
-        # 1. Use nvt integrator
-        if nvt_steps:
+            self.nve[include_crossover].enable()
+            run_upto(self.num_steps)
+            self.nve[include_crossover].disable()
+
+        # 2. Use nvt integrator
+        if nvt_steps > 0:
             self.nvt[include_crossover].enable()
             run(nvt_steps)
             self.nvt[include_crossover].disable()
 
-        # 2. Use langevin integrator
-        if langevin_steps:
+        # 3. Use langevin integrator
+        if langevin_steps > 0:
 
             self.langevin[include_crossover].enable()
             run(langevin_steps)
@@ -3966,10 +4592,10 @@ def main():
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
     parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=50)
-    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=1.5)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
-    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=1.2)
+    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
     parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
@@ -3979,7 +4605,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=0.5)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=1)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single'], default='multi',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -3993,16 +4619,16 @@ def main():
                         help="Final number of steps for the RB multistep protocol", default=1e5)
     parser.add_argument("-rbport", "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
 
-    parser.add_argument("-cg",  "--cg",       type=str, choices=['multi', 'single'], default='multi',
+    parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
                         help="Coarse grain simulation protocol")
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=10)
+                        help="Number of iterations for the CG3B multistep protocol", default=3)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
-                        help="Final number of steps for the CG3B multistep protocol", default=1e7)
+                        help="Final number of steps for the CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
 
@@ -4122,11 +4748,14 @@ def main():
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
 
-    # Decide on the CG3B protocol based on the numbers of dsDNA skips and inserts
-    # If the value is 0, the protocol is 'single' by default
-    if new_origami.num_inserts['dsDNA'] == 0 and new_origami.num_skips['dsDNA'] == 0:
-        cg3b_protocol   = 'single'
-        args_dict['cg'] = 'single'
+    # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
+    if new_origami.get_dsDNA_skips_inserts() == 0:
+        cg3b_protocol = 'single'
+        cg3b_nitr = 1
+
+        # Update args dictionary
+        args_dict['cg'] = cg3b_protocol
+        args_dict['cgnitr'] = cg3b_nitr
 
     # Set output files
     head, tail      = os.path.split(input_filename)
@@ -4213,24 +4842,36 @@ def main():
             RB_simulation.start_vmd()
 
         # Apply folding protocol
-        if len(new_origami.rigid_bodies) > 1 and rb_protocol == 'multi':
+        if len(new_origami.rigid_bodies) == 1:
+            None
+        elif rb_protocol == 'multi':
             RB_simulation.get_particle_density()
             RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
                                               buffer_distance=rb_lj_buffer_distance,
                                               num_steps=rb_nitr,
                                               bond_tolerance=rb_interbody_cutoff,
-                                              simulation_steps=rb_nsteps, final_steps=rb_fsteps)
+                                              simulation_steps=rb_nsteps,
+                                              final_steps=rb_fsteps)
+        elif rb_protocol == 'minimize':
+            RB_simulation.minimize_protocol(box_scale=rb_lj_box_scale,
+                                            buffer_distance=rb_lj_buffer_distance,
+                                            num_steps=rb_nitr,
+                                            bond_tolerance=rb_interbody_cutoff,
+                                            simulation_steps=rb_nsteps,
+                                            final_steps=rb_fsteps)
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
-        # Disable logger
-        RB_simulation.disable_logger()
 
         if vmd_on:
-            # Disable IMD
-            RB_simulation.disable_imd()
             # Kill vmd
             RB_simulation.kill_vmd()
+
+            # Disable IMD
+            RB_simulation.disable_imd()
+
+        # Disable logger
+        RB_simulation.disable_logger()
 
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
@@ -4296,17 +4937,32 @@ def main():
         # Write vmd init file
         CG3B_simulation.start_vmd()
 
+    # Expand the system to prevent particle collisions if the system is a single body structure
+    if len(new_origami.rigid_bodies) == 1:
+        CG3B_simulation.expand_simulation(1.0)
+
     # Apply the coarse-grained protocol
     if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_protocol(box_scale=cg_lj_box_scale,
-                                            buffer_distance=cg_lj_buffer_distance,
-                                            num_steps=cg3b_nitr,
-                                            simulation_steps=cg3b_nsteps,
-                                            final_steps=cg3b_fsteps)
-    else:
+        CG3B_simulation.multi_step_simulate_protocol(box_scale=cg_lj_box_scale,
+                                                     buffer_distance=cg_lj_buffer_distance,
+                                                     num_steps=cg3b_nitr,
+                                                     simulation_steps=cg3b_nsteps,
+                                                     final_steps=cg3b_fsteps,
+                                                     dt=0.0001)
+    elif cg3b_protocol == 'single':
         CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
                                              buffer_distance=cg_lj_buffer_distance,
-                                             simulation_steps=cg3b_fsteps)
+                                             num_steps=cg3b_nitr,
+                                             simulation_steps=cg3b_nsteps,
+                                             final_steps=cg3b_fsteps,
+                                             dt=0.001)
+    elif cg3b_protocol == 'minimize':
+        CG3B_simulation.multi_step_minimize_protocol(box_scale=cg_lj_box_scale,
+                                                     buffer_distance=cg_lj_buffer_distance,
+                                                     num_steps=cg3b_nitr,
+                                                     simulation_steps=cg3b_nsteps,
+                                                     final_steps=cg3b_fsteps,
+                                                     dt=0.001)
 
     if vmd_on:
         # Kill vmd
@@ -4316,10 +4972,6 @@ def main():
 
     # Disable logger
     CG3B_simulation.disable_logger()
-
-    # Disable IMD
-    if vmd_on:
-        CG3B_simulation.disable_imd()
 
 
 if __name__ == "__main__":

@@ -27,6 +27,15 @@ def harmonic_dihedral(theta, kappa, theta0):
     return (V, F)
 
 
+def asymmetric_dihedral(theta, kappa, theta0):
+    '''
+    Asymmetric dihedral potential
+    '''
+    V =  kappa*(0.5*(theta-theta0)**2 + 50*np.exp(-theta))
+    F = -kappa*((theta-theta0) - 50*np.exp(-theta))
+    return (V, F)
+
+
 def nn_dist_on_sphere(radius, num_points):
     '''
     Average nearest neighbor distance over a sphere
