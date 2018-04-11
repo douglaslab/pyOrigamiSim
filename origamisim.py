@@ -3864,12 +3864,13 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
                            'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 300, 'r0': 34.3*np.pi/180},  # Original k:300 (axis-angle:1000)
+                           'backbone-dihedral': {'k': 220, 'r0': 34.3*np.pi/180},  # Original k:220 (axis-angle:1000)
+                                                                                   #          k:300 (axis-angle:1000)
                                                                                    #          k:500 (axis-angle:1000)
 
                            'lj-helix': {'k': 1.0, 'r0': 2.680},      # Original k:1 r0:2.68
-                           'lj-p-p':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:0.68
-                           'lj-p-b':   {'k': 1.0, 'r0': 1.000},
+                           'lj-p-p':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:1.00
+                           'lj-p-b':   {'k': 1.0, 'r0': 1.000},      # Original k:1 r0:1.00
                            'lj-b-b':   {'k': 1.0, 'r0': 0.000}}
 
         # Integrator parameters
