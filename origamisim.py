@@ -4601,8 +4601,8 @@ def main():
     parser.add_argument("-cpu", "--cpu", action='store_true', help="For the simulation on CPU")
     parser.add_argument("-vmd", "--vmd",  action='store_true', help="Make IMD connection with VMD")
 
-    parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=0.5)
-    parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=1)
+    parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
+    parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='minimize',
                         help="Rigidbody simulation protocol")
@@ -4623,7 +4623,7 @@ def main():
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=3)
+                        help="Number of iterations for the CG3B multistep protocol", default=1)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
