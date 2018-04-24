@@ -1025,6 +1025,38 @@ class Origami:
             # Get scaffolds
             self.get_scaffolds()
 
+    def find_central_ssDNA_nucleotides(self, num_bodies=10):
+        '''
+        Determine center soft bodies for system expansion
+        '''
+        # Initialize central ssDNA nucleotides
+        self.central_ssDNA_nucleotides = []
+
+        for soft_body in self.soft_bodies:
+            # Get current nucleotide group
+            current_nucleotide_group = soft_body.nucleotide_groups[0]
+
+            # Check if the nucleotide exists
+            current_nucleotide = current_nucleotide_group.nucleotides[-1] or current_nucleotide_group.nucleotides[+1]
+
+            # Initialzie number of ssDNA nucleotides along the path
+            num_ssDNA_nucleotides = 0
+
+            # Start only from 5-prime starting ssDNA soft bodies
+            if(current_nucleotide.prev_nucleotide and
+               current_nucleotide.prev_nucleotide.nucleotide_group.type == 'dsDNA'):
+                while current_nucleotide and current_nucleotide.nucleotide_group.type == 'ssDNA':
+                    # Update number of ssDNA nucleotides
+                    num_ssDNA_nucleotides += 1
+
+                    # Check if the number reached the period
+                    if num_ssDNA_nucleotides % num_bodies == 0:
+                        # Add current nucleotide to ssDNA list
+                        self.central_ssDNA_nucleotides.append(current_nucleotide)
+
+                    # Update current nucleotide
+                    current_nucleotide = current_nucleotide.next_nucleotide
+
     def get_coordinates(self, vh, index):
         '''
         Given a vh and a index, returns (x,y,z)
@@ -1324,6 +1356,16 @@ class Origami:
             # Add pair to list
             self.RB_simulation.dummy_bonds[(self.RB_simulation.dummy_particle_id, rigid_id_current)] = "dummy-rb"
 
+        for i in range(len(self.central_ssDNA_nucleotides)):
+            # Get the nucleotide
+            current_nucleotide = self.central_ssDNA_nucleotides[i]
+
+            # Get phosphate id
+            phosphate_id = current_nucleotide.RB_sim_particle_ids["phosphate"]
+
+            # Add pair to list
+            self.RB_simulation.dummy_bonds[(self.RB_simulation.dummy_particle_id, phosphate_id)] = "dummy-rb"
+
     def prepare_RB_special_bonds(self):
         '''
         Prepare RB special bonds
@@ -1352,6 +1394,41 @@ class Origami:
 
                 # Add special pair to list
                 self.RB_simulation.special_pair_bonds[(rigid_id_current, rigid_id_other)] = "rb-rb-pair"
+
+            for j in range(len(self.central_ssDNA_nucleotides)):
+                # Get the nucleotide
+                current_nucleotide = self.central_ssDNA_nucleotides[j]
+
+                # Get phosphate id
+                current_phosphate_id = current_nucleotide.RB_sim_particle_ids["phosphate"]
+
+                # Add harmonic pair to list
+                self.RB_simulation.special_harmonic_bonds[(rigid_id_current, current_phosphate_id)] = "rb-rb-harmonic"
+
+                # Add special pair to list
+                self.RB_simulation.special_pair_bonds[(rigid_id_current, current_phosphate_id)] = "rb-rb-pair"
+
+        # Iterate over the central ssDNA nucleotides
+        for i in range(len(self.central_ssDNA_nucleotides)):
+            # Get the nucleotide
+            current_nucleotide = self.central_ssDNA_nucleotides[i]
+
+            # Get phosphate id
+            current_phosphate_id = current_nucleotide.RB_sim_particle_ids["phosphate"]
+
+            for j in range(i+1, len(self.central_ssDNA_nucleotides)):
+
+                # Get the nucleotide
+                other_nucleotide = self.central_ssDNA_nucleotides[j]
+
+                # Get phosphate id
+                other_phosphate_id = other_nucleotide.RB_sim_particle_ids["phosphate"]
+
+                # Add harmonic pair to list
+                self.RB_simulation.special_harmonic_bonds[(current_phosphate_id, other_phosphate_id)] = "rb-rb-harmonic"
+
+                # Add special pair to list
+                self.RB_simulation.special_pair_bonds[(current_phosphate_id, other_phosphate_id)] = "rb-rb-pair"
 
     def prepare_CG3B_lj_map(self):
         '''
@@ -4746,6 +4823,7 @@ def main():
     new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
+    new_origami.find_central_ssDNA_nucleotides()
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
