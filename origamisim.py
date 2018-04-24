@@ -4704,7 +4704,7 @@ def main():
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
-                        help="Final number of steps for the CG3B multistep protocol", default=1e5)
+                        help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
 
