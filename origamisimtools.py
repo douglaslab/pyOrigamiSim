@@ -26,6 +26,14 @@ def harmonic_dihedral(theta, kappa, theta0):
     F = -kappa*(theta-theta0)
     return (V, F)
 
+def cosine_dihedral(theta, kappa, theta0, freq=1.0):
+    '''
+    Harmonic dihedral
+    '''
+    V = 0.5*kappa*(1-np.cos(np.pi/180.0*freq*(theta-theta0)))
+    F = -0.5*np.pi/180.0*freq*kappa*np.sin(np.pi/180*freq*(theta-theta0))
+    return (V, F)
+
 
 def gaussian_dihedral(theta, kappa, theta0, sigma=75.0):
     '''

@@ -4047,16 +4047,17 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
                            'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 5E5,   'r0': 34.3*np.pi/180},  # * k:220 (axis-angle:1000)-harm
+                           'backbone-dihedral': {'k': 1E6, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm
                                                                                      #   k:300 (axis-angle:1000)-harm
                                                                                      #   k:500 (axis-angle:1000)-harm
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
+                                                                                     # * k:1E6 (axis-angle:500)-cosine1
 
                            'lj-h-h':        {'k': 1.0, 'r0': 2.680},  # Original k:1 r0:2.68
                            'lj-p-p-intrin': {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
                            'lj-p-p-inter':  {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
                            'lj-p-b':        {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
-                           'lj-b-b':        {'k': 1.0, 'r0': 1.000}}
+                           'lj-b-b':        {'k': 1.0, 'r0': 0.000}}
 
         # Integrator parameters
         self.nve = {True: None, False: None}
@@ -4581,14 +4582,14 @@ class CG3BodySimulation(Simulation):
         Set harmonic dihedral
         '''
         self.dtable = md.dihedral.table(width=1000)
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.gaussian_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.cosine_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
     def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
         Update harmonic dihedrals
         '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.gaussian_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.cosine_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
     def params_to_harmonic_dihedrals(self):
@@ -4596,7 +4597,7 @@ class CG3BodySimulation(Simulation):
         Update harmonic dihedral parameters from sim params
         '''
 
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.gaussian_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral', func=origamisimtools.cosine_dihedral,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
 
