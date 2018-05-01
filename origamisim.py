@@ -3540,7 +3540,7 @@ class RigidBodySimulation(Simulation):
         self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
 
         # Step1. Start the RB simulation : Expand the system
-        self.set_harmonic_bonds(soft_spring_constant=100.0)
+        self.set_harmonic_bonds(soft_spring_constant=10.0)
         self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
         self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
         self.set_wall_potential(epsilon=1.0, sigma=3.0)
@@ -3580,8 +3580,6 @@ class RigidBodySimulation(Simulation):
             optim_radius = self.optim_radius_list[i+1]
             optim_nn_distance = self.optim_nn_distance_list[i+1]
 
-            # Bring rigid bodies closer and set smaller boxsize
-            self.update_harmonic_bonds(soft_spring_constant=100.0)
             self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
             self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
 
