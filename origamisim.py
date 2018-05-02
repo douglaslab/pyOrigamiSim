@@ -1078,7 +1078,7 @@ class Origami:
             # Get scaffolds
             self.get_scaffolds()
 
-    def find_central_ssDNA_nucleotides(self, num_bodies=10):
+    def find_central_ssDNA_nucleotides(self, num_bodies=1):
         '''
         Determine center soft bodies for system expansion
         '''
@@ -1417,7 +1417,7 @@ class Origami:
             phosphate_id = current_nucleotide.RB_sim_particle_ids["phosphate"]
 
             # Add pair to list
-            self.RB_simulation.dummy_bonds[(self.RB_simulation.dummy_particle_id, phosphate_id)] = "dummy-rb"
+            self.RB_simulation.dummy_bonds[(self.RB_simulation.dummy_particle_id, phosphate_id)] = "dummy-ss"
 
     def prepare_RB_special_bonds(self):
         '''
@@ -1456,10 +1456,10 @@ class Origami:
                 current_phosphate_id = current_nucleotide.RB_sim_particle_ids["phosphate"]
 
                 # Add harmonic pair to list
-                self.RB_simulation.special_harmonic_bonds[(rigid_id_current, current_phosphate_id)] = "rb-rb-harmonic"
+                self.RB_simulation.special_harmonic_bonds[(rigid_id_current, current_phosphate_id)] = "rb-ss-harmonic"
 
                 # Add special pair to list
-                self.RB_simulation.special_pair_bonds[(rigid_id_current, current_phosphate_id)] = "rb-rb-pair"
+                self.RB_simulation.special_pair_bonds[(rigid_id_current, current_phosphate_id)] = "rb-ss-pair"
 
         # Iterate over the central ssDNA nucleotides
         for i in range(len(self.central_ssDNA_nucleotides)):
@@ -1478,10 +1478,10 @@ class Origami:
                 other_phosphate_id = other_nucleotide.RB_sim_particle_ids["phosphate"]
 
                 # Add harmonic pair to list
-                self.RB_simulation.special_harmonic_bonds[(current_phosphate_id, other_phosphate_id)] = "rb-rb-harmonic"
+                self.RB_simulation.special_harmonic_bonds[(current_phosphate_id, other_phosphate_id)] = "ss-ss-harmonic"
 
                 # Add special pair to list
-                self.RB_simulation.special_pair_bonds[(current_phosphate_id, other_phosphate_id)] = "rb-rb-pair"
+                self.RB_simulation.special_pair_bonds[(current_phosphate_id, other_phosphate_id)] = "ss-ss-pair"
 
     def prepare_CG3B_lj_map(self):
         '''
@@ -3144,8 +3144,15 @@ class RigidBodySimulation(Simulation):
                            'p-b': {'k': 1000, 'r0': 0.745},
 
                            'rb-rb-harmonic': {'k': 100, 'r0': 50},
+                           'rb-ss-harmonic': {'k': 100, 'r0': 50},
+                           'ss-ss-harmonic': {'k': 100, 'r0': 50},
+
                            'rb-rb-pair': {'k': 100, 'r0': 50},
+                           'rb-ss-pair': {'k': 100, 'r0': 50},
+                           'ss-ss-pair': {'k': 100, 'r0': 50},
+
                            'dummy-rb': {'k': 100, 'r0': 50},
+                           'dummy-ss': {'k': 100, 'r0': 50},
 
                            'lj-b-b': {'k': 1.0, 'r0': 1.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
@@ -3537,30 +3544,41 @@ class RigidBodySimulation(Simulation):
         sphere_nn_distance    = self.get_sphere_nn_distance()
 
         # Add sphere wall
-        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+        self.add_sphere_wall(radius=1.1*sphere_maximum_radius)
+        self.set_wall_potential(epsilon=1.0, sigma=3.0)
 
         # Step1. Start the RB simulation : Expand the system
-        self.set_harmonic_bonds(soft_spring_constant=10.0)
-        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_wall_potential(epsilon=1.0, sigma=3.0)
+        color_print('STEP 1: RB QUICK EXPANSION')
+        self.set_harmonic_bonds(soft_spring_constant=100.0)
+
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
 
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
-        self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
-        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
+        color_print('STEP 2: RB EXPAND TO SPHERE')
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0.0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0.0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
+
+        self.set_dummy_bonds(bond_name='dummy-rb',spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_dummy_bonds(bond_name='dummy-ss',spring_constant=0.0,   r0_constant=0)
+
+        self.set_special_pair_bonds(sigma=0, epsilon=0)
+        self.update_special_pair_bonds(pair_name='rb-rb-pair',sigma=sphere_nn_distance, epsilon=0.1)
 
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
-        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
-
+        color_print('STEP 3: MAKE SPHERE RIGID')
+        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
         # Set the radius and nn-distance lists for iterative protocol
         self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
-        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
+        self.optim_nn_distance_list = np.linspace(sphere_nn_distance,    0, num_steps+2)
 
         color_print('RB COMPACTION STARTS')
         # Step3. Iterative folding
@@ -3580,8 +3598,8 @@ class RigidBodySimulation(Simulation):
             optim_radius = self.optim_radius_list[i+1]
             optim_nn_distance = self.optim_nn_distance_list[i+1]
 
-            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
-            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
+            self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=optim_radius)
+            self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=optim_nn_distance, epsilon=100.0)
 
             self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
@@ -3618,8 +3636,8 @@ class RigidBodySimulation(Simulation):
         try:
             # 1. Set gaussian potentials
             color_print('RB GAUSS POTENTIALS ON')
-            self.set_gauss_potentials(epsilon=1000.0)
 
+            self.set_gauss_potentials(sigma=10, epsilon=1000.0)
             self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
             self.disable_gauss_potentials()
@@ -3629,17 +3647,16 @@ class RigidBodySimulation(Simulation):
 
             self.set_lj_potentials()
 
-            # Keep the LJ 1% as strong for start
+            color_print('LJ EPSILON: %.1f' % (0.01))
             self.update_lj_potentials(epsilon=0.01)
-
             self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            # 3. Keep the LJ 10% as strong for start
+            color_print('LJ EPSILON: %.1f' % (0.1))
             self.update_lj_potentials(epsilon=0.1)
-
             self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            # 4. Update potential parameters from dictionary
+            color_print('ALL POTENTIALS ON')
+            # 3. Update potential parameters from dictionary
             self.params_to_lj_potentials()
             self.params_to_harmonic_bonds()
 
@@ -3726,8 +3743,9 @@ class RigidBodySimulation(Simulation):
                                                            Ly=math.ceil(self.expansion_factor*self.Ly),
                                                            Lz=math.ceil(self.expansion_factor*self.Lz)),
                                            particle_types=self.particle_types,
-                                           bond_types=['interbody', 'dummy-rb', 'p-b', 'rb-rb-harmonic'],
-                                           pair_types=['rb-rb-pair'],
+                                           bond_types=['interbody', 'dummy-rb','dummy-ss', 'p-b', 
+                                                       'rb-rb-harmonic', 'rb-ss-harmonic', 'ss-ss-harmonic'],
+                                           pair_types=['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair'],
                                            angle_types=[],
                                            dihedral_types=[]
                                            )
@@ -3774,21 +3792,21 @@ class RigidBodySimulation(Simulation):
         # Create rigid bodies
         self.rigid.create_bodies()
 
-    def set_dummy_bonds(self, spring_constant=100, r0_constant=50):
+    def set_dummy_bonds(self, bond_name='dummy-rb', spring_constant=100, r0_constant=50):
         '''
         Set dummy harmonic bonds
         '''
         self.dummy_spring_constant = spring_constant
         self.dummy_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set('dummy-rb', k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
 
-    def set_special_harmonic_bonds(self, spring_constant=100, r0_constant=50):
+    def set_special_harmonic_bonds(self, bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=50):
         '''
         Set dummy harmonic bonds
         '''
         self.special_spring_constant = spring_constant
         self.special_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set('rb-rb-harmonic', k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
 
     def set_special_pair_bonds(self, epsilon=1.0, sigma=50.0):
         '''
@@ -3798,14 +3816,16 @@ class RigidBodySimulation(Simulation):
         self.special_lj_epsilon = epsilon
         self.special_lj         = md.special_pair.lj(name="special_lj")
         self.special_lj.pair_coeff.set('rb-rb-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj.pair_coeff.set('rb-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj.pair_coeff.set('ss-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
 
-    def update_special_pair_bonds(self, epsilon=1.0, sigma=50.0):
+    def update_special_pair_bonds(self, pair_name='rb-rb-pair', epsilon=1.0, sigma=50.0):
         '''
         Set dummy harmonic bonds
         '''
         self.special_lj_sigma   = sigma
         self.special_lj_epsilon = epsilon
-        self.special_lj.pair_coeff.set('rb-rb-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj.pair_coeff.set(pair_name, alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
 
     def disable_special_pair_bonds(self):
         '''
@@ -4781,7 +4801,7 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=50)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
     parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
@@ -4933,10 +4953,11 @@ def main():
     new_origami.shift_nucleotides()
     new_origami.center_origami()
     new_origami.determine_box_dimensions()
-    new_origami.initialize_rigid_bodies()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
+    new_origami.find_central_ssDNA_nucleotides()
     new_origami.expand_lattice(2.68/2.00)
+    new_origami.initialize_rigid_bodies()
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
