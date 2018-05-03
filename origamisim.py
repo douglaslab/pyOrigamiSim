@@ -4058,14 +4058,14 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
                            'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 500,  'r0': np.pi},          # Original k: 1000  r0: np.pi
+                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 1000  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
                            'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
                            'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 1E6, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm
+                           'backbone-dihedral': {'k': 1E6, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
                                                                                      #   k:300 (axis-angle:1000)-harm
                                                                                      #   k:500 (axis-angle:1000)-harm
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
@@ -4836,7 +4836,7 @@ def main():
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=1)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e5)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e7)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
