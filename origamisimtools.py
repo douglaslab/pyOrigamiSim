@@ -26,13 +26,21 @@ def harmonic_dihedral(theta, kappa, theta0):
     F = -kappa*(theta-theta0)
     return (V, F)
 
+def cosine_dihedral(theta, kappa, theta0, freq=1.0):
+    '''
+    Harmonic dihedral
+    '''
+    V = 0.5*kappa*(1-np.cos(np.pi/180.0*freq*(theta-theta0)))
+    F = -0.5*np.pi/180.0*freq*kappa*np.sin(np.pi/180*freq*(theta-theta0))
+    return (V, F)
 
-def asymmetric_dihedral(theta, kappa, theta0):
+
+def gaussian_dihedral(theta, kappa, theta0, sigma=75.0):
     '''
     Asymmetric dihedral potential
     '''
-    V =  kappa*(0.5*(theta-theta0)**2 + 50*np.exp(-theta))
-    F = -kappa*((theta-theta0) - 50*np.exp(-theta))
+    V =  kappa*(1 - np.exp(-(theta-theta0)**2/sigma**2))
+    F = -2*(theta-theta0)/sigma**2*kappa*np.exp(-(theta-theta0)**2/sigma**2)
     return (V, F)
 
 
