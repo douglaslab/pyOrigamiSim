@@ -3140,8 +3140,8 @@ class RigidBodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'interbody': {'k': 100, 'r0': 0.745},
-                           'p-b': {'k': 1000, 'r0': 0.745},
+        self.sim_params = {'interbody': {'k': 100, 'r0': 0.68},
+                           'p-b': {'k': 1000, 'r0': 1.000},
 
                            'rb-rb-harmonic': {'k': 100, 'r0': 50},
                            'rb-ss-harmonic': {'k': 100, 'r0': 50},
@@ -3551,9 +3551,12 @@ class RigidBodySimulation(Simulation):
         color_print('STEP 1: RB QUICK EXPANSION')
         self.set_harmonic_bonds(soft_spring_constant=100.0)
 
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
 
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
@@ -3838,8 +3841,8 @@ class RigidBodySimulation(Simulation):
         Set harmonic bonds
         '''
         self.harmonic_bond                 = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.125)
+        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
 
     def params_to_harmonic_bonds(self):
         '''
