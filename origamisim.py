@@ -3640,8 +3640,17 @@ class RigidBodySimulation(Simulation):
             # 1. Set gaussian potentials
             color_print('RB GAUSS POTENTIALS ON')
 
+            self.set_gauss_potentials(sigma=10, epsilon=1.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            self.set_gauss_potentials(sigma=10, epsilon=10.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            self.set_gauss_potentials(sigma=10, epsilon=100.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
             self.set_gauss_potentials(sigma=10, epsilon=1000.0)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
             self.disable_gauss_potentials()
 
@@ -4097,7 +4106,7 @@ class CG3BodySimulation(Simulation):
         Minimization routine
         '''
         # Simulation times
-        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+        simulation_times = self.partition_simulation_times(int(nve_steps), self.unit_steps)
 
         # Set the minimizer
         self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
@@ -4805,7 +4814,7 @@ def main():
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
     parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
-    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=4.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
     parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
@@ -4958,7 +4967,6 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
-    new_origami.find_central_ssDNA_nucleotides()
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 
