@@ -3140,8 +3140,8 @@ class RigidBodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'interbody': {'k': 100, 'r0': 0.745},
-                           'p-b': {'k': 1000, 'r0': 0.745},
+        self.sim_params = {'interbody': {'k': 100, 'r0': 0.68},
+                           'p-b': {'k': 1000, 'r0': 1.000},
 
                            'rb-rb-harmonic': {'k': 100, 'r0': 50},
                            'rb-ss-harmonic': {'k': 100, 'r0': 50},
@@ -3549,16 +3549,20 @@ class RigidBodySimulation(Simulation):
 
         # Step1. Start the RB simulation : Expand the system
         color_print('STEP 1: RB QUICK EXPANSION')
-        self.set_harmonic_bonds(soft_spring_constant=100.0)
+        self.set_harmonic_bonds(soft_spring_constant=1.0)
 
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
 
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         color_print('STEP 2: RB EXPAND TO SPHERE')
+        self.update_harmonic_bonds(soft_spring_constant=100.0)
+
         self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0.0, r0_constant=0)
         self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0.0, r0_constant=0)
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
@@ -3609,11 +3613,14 @@ class RigidBodySimulation(Simulation):
         # Delete sphere wall
         self.delete_sphere_wall()
 
+        # Turn off special pair bonds
+        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=0.0, epsilon=0.0)
+
         # Turn off special bonds
         self.disable_special_pair_bonds()
 
         # Turn off dummy bonds
-        self.set_dummy_bonds(spring_constant=0.0)
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
 
         # Center particles
         self.center_particles()
@@ -3637,8 +3644,21 @@ class RigidBodySimulation(Simulation):
             # 1. Set gaussian potentials
             color_print('RB GAUSS POTENTIALS ON')
 
-            self.set_gauss_potentials(sigma=10, epsilon=1000.0)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+            color_print('GAUSS EPSILON: %.1f' % (1.0))
+            self.set_gauss_potentials(sigma=10, epsilon=1.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            color_print('GAUSS EPSILON: %.1f' % (10.0))
+            self.update_gauss_potentials(sigma=10, epsilon=10.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            color_print('GAUSS EPSILON: %.1f' % (100.0))
+            self.update_gauss_potentials(sigma=10, epsilon=100.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            color_print('GAUSS EPSILON: %.1f' % (1000.0))
+            self.update_gauss_potentials(sigma=10, epsilon=1000.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
             self.disable_gauss_potentials()
 
@@ -3647,12 +3667,8 @@ class RigidBodySimulation(Simulation):
 
             self.set_lj_potentials()
 
-            color_print('LJ EPSILON: %.1f' % (0.01))
-            self.update_lj_potentials(epsilon=0.01)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
-
-            color_print('LJ EPSILON: %.1f' % (0.1))
-            self.update_lj_potentials(epsilon=0.1)
+            color_print('LJ EPSILON: %.1f' % (1.0))
+            self.update_lj_potentials(epsilon=1.0)
             self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
             color_print('ALL POTENTIALS ON')
@@ -3838,8 +3854,8 @@ class RigidBodySimulation(Simulation):
         Set harmonic bonds
         '''
         self.harmonic_bond                 = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.125)
+        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
 
     def params_to_harmonic_bonds(self):
         '''
@@ -3854,8 +3870,8 @@ class RigidBodySimulation(Simulation):
         '''
         Update harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.745)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.125)
+        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
 
     def set_lj_potentials(self, sigma=1.0, epsilon=1.0):
         '''
@@ -4094,7 +4110,7 @@ class CG3BodySimulation(Simulation):
         Minimization routine
         '''
         # Simulation times
-        simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
+        simulation_times = self.partition_simulation_times(int(nve_steps), self.unit_steps)
 
         # Set the minimizer
         self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
@@ -4804,7 +4820,7 @@ def main():
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
     parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
-    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=4.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
     parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
@@ -4957,7 +4973,6 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
-    new_origami.find_central_ssDNA_nucleotides()
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 
