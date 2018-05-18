@@ -14,6 +14,7 @@ import sys
 import glob
 import datetime
 import subprocess
+import yaml
 
 from cadnano.document import Document
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
@@ -3567,11 +3568,11 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0.0, r0_constant=0)
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
 
-        self.set_dummy_bonds(bond_name='dummy-rb',spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_dummy_bonds(bond_name='dummy-ss',spring_constant=0.0,   r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0,   r0_constant=0)
 
         self.set_special_pair_bonds(sigma=0, epsilon=0)
-        self.update_special_pair_bonds(pair_name='rb-rb-pair',sigma=sphere_nn_distance, epsilon=0.1)
+        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
 
         self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
@@ -4806,8 +4807,36 @@ def write_input_parameters(fname, args_dict):
     f.close()
 
 
+def write_config_file(fname, args_dict):
+    '''
+    Dump parameters into ymal config file
+    '''
+    with open(fname, 'w') as outfile:
+        yaml.dump(args_dict, outfile, default_flow_style=False)
+
+
 def color_print(text):
     cprint(text, 'white', 'on_red', attrs=['bold'])
+
+
+def read_yaml_config(config_file):
+    '''
+    Read yaml config file
+    '''
+    args_config = {}
+    with open(config_file, 'r') as stream:
+        args_config = yaml.load(stream)
+
+    # Return argsconfig as dictionary
+    return args_config
+
+
+def assign_dicts(from_dict, to_dict):
+    '''
+    Assign dictionary items to another dictionary
+    '''
+    for key, value in from_dict.items():
+        to_dict[key] = value
 
 
 def main():
@@ -4862,48 +4891,9 @@ def main():
                         help="Circularize scaffolds prior to simulation")
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
+    parser.add_argument("-config",   "--config", type=str,   help="YAML format config file", default='')
 
     args = parser.parse_args()
-
-    # Check if the required arguments are passed to the code
-    if args.input is None:
-        parser.print_help()
-        sys.exit('Input file does not exist!')
-
-    # Assign the parameters
-    input_filename       = args.input
-    output_directory     = args.output
-
-    box_scale             = args.boxscale
-    rb_lj_box_scale       = args.rbljscale
-    rb_lj_buffer_distance = args.rbljbuffer
-
-    cg_lj_box_scale       = args.cgljscale
-    cg_lj_buffer_distance = args.cgljbuffer
-
-    verbose_level        = args.verbose
-    force_cpu            = args.cpu
-    gpu_id               = args.gpu
-    vmd_on               = args.vmd
-    max_hours            = args.maxhours
-
-    rb_protocol          = args.rb
-    rb_nitr              = args.rbnitr
-    rb_nsteps            = args.rbnsteps
-    rb_fsteps            = args.rbfsteps
-    rb_interbody_cutoff  = args.rbcutoff
-    rb_sim_parameters    = parse_sim_parameters(args.rbparams)
-    rb_port              = args.rbport
-
-    cg3b_protocol        = args.cg
-    cg3b_nitr            = args.cgnitr
-    cg3b_nsteps          = args.cgnsteps
-    cg3b_fsteps          = args.cgfsteps
-    cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
-    cg3b_restart         = args.restartcg
-    cg3b_port            = args.cgport
-
-    circularize          = args.circularize
 
     # Prepare args dict
     args_dict = {'input':      args.input,
@@ -4917,6 +4907,7 @@ def main():
                  'cpu':        args.cpu,
                  'vmd':        args.vmd,
                  'maxhours':   args.maxhours,
+                 'verbose':    args.verbose,
                  'rb':         args.rb,
                  'rbnitr':     args.rbnitr,
                  'rbnsteps':   args.rbnsteps,
@@ -4934,28 +4925,41 @@ def main():
                  'cgport':      args.cgport
                  }
 
-    # Check if input file exists
-    if not os.path.isfile(input_filename):
+    # Read config file
+    config_dict = {}
+    if os.path.isfile(args.config):
+        config_dict = read_yaml_config(args.config)
+
+    # Assign contents of config dictionary to args_dict
+    assign_dicts(config_dict, args_dict)
+
+    # Check if the input file exists
+    if args_dict['input'] is None or not os.path.isfile(args_dict['input']):
+        parser.print_help()
         sys.exit('Input file does not exist!')
+
+    # Parse the simulation parameters
+    rb_sim_parameters    = parse_sim_parameters(args_dict['rbparams'])
+    cg3b_sim_parameters  = parse_sim_parameters(args_dict['cgparams'])
 
     # Initialize cadnano
     app = cadnano.app()
     doc = app.document = Document()
 
     # Read cadnano input file
-    doc.readFile(input_filename)
+    doc.readFile(args_dict['input'])
 
     # Parse the structure for simulation
     new_origami      = Origami()
     new_origami.part = doc.activePart()
 
-    new_origami.set_output_directory(input_filename, output_directory)
+    new_origami.set_output_directory(args_dict['input'], args_dict['output'])
     new_origami.get_oligos()
-    new_origami.set_circularize(circularize)
+    new_origami.set_circularize(args_dict['circularize'])
     new_origami.get_scaffolds()
 
     # Circularize scaffolds if the circulazation is turned on
-    if circularize:
+    if args_dict['circularize']:
         new_origami.circularize_scaffolds()
 
     new_origami.read_oligos()
@@ -4976,15 +4980,11 @@ def main():
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
-        cg3b_protocol = 'single'
-        cg3b_nitr = 1
-
-        # Update args dictionary
-        args_dict['cg'] = cg3b_protocol
-        args_dict['cgnitr'] = cg3b_nitr
+        args_dict['cg']     = 'single'
+        args_dict['cgnitr'] = 1
 
     # Set output files
-    head, tail      = os.path.split(input_filename)
+    head, tail      = os.path.split(args_dict['input'])
     root, ext       = os.path.splitext(tail)
 
     # Simulation output files
@@ -5003,12 +5003,12 @@ def main():
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
 
-    args_filename        = new_origami.output_directory+'/args.txt'
+    args_filename        = new_origami.output_directory+'/args.yaml'
     rb_params_filename   = new_origami.output_directory+'/rb_simparams.txt'
     cg3b_params_filename = new_origami.output_directory+'/cg3b_simparams.txt'
 
     # Write args to args file
-    write_input_parameters(args_filename, args_dict)
+    write_config_file(args_filename, args_dict)
 
     # Prepare for Rigid-Body simulation
     new_origami.prepare_RB_rigid_body_centers()
@@ -5020,10 +5020,10 @@ def main():
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
     RB_simulation.origami = new_origami
-    RB_simulation.set_wall_time(max_hours)
-    RB_simulation.determine_box_dimensions(box_scale)
+    RB_simulation.set_wall_time(args_dict['maxhours'])
+    RB_simulation.determine_box_dimensions(args_dict['boxscale'])
     RB_simulation.set_box_dimensions()
-    RB_simulation.initialize_relax_md(gpu_id, force_cpu, verbose_level, message_output)
+    RB_simulation.initialize_relax_md(args_dict['gpu'], args_dict['cpu'], args_dict['verbose'], message_output)
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.estimate_spherical_proj_params()
@@ -5058,38 +5058,38 @@ def main():
         RB_simulation.set_logger(RB_log_filename)
 
         # Set IMD
-        if vmd_on:
-            RB_simulation.set_imd(imd_port=rb_port)
+        if args_dict['vmd']:
+            RB_simulation.set_imd(imd_port=args_dict['rbport'])
             # Write init xml
             RB_simulation.make_init_xml(RB_init_xml)
             # Write VMD init
-            RB_simulation.make_init_vmd(RB_init_vmd, imd_port=rb_port)
+            RB_simulation.make_init_vmd(RB_init_vmd, imd_port=args_dict['rbport'])
             # Write vmd init file
             RB_simulation.start_vmd()
 
         # Apply folding protocol
-        if len(new_origami.rigid_bodies) == 1 or rb_protocol == 'single':
+        if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'single':
             None
-        elif rb_protocol == 'multi':
+        elif args_dict['rb'] == 'multi':
             RB_simulation.get_particle_density()
-            RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
-                                              buffer_distance=rb_lj_buffer_distance,
-                                              num_steps=rb_nitr,
-                                              bond_tolerance=rb_interbody_cutoff,
-                                              simulation_steps=rb_nsteps,
-                                              final_steps=rb_fsteps)
-        elif rb_protocol == 'minimize':
-            RB_simulation.minimize_protocol(box_scale=rb_lj_box_scale,
-                                            buffer_distance=rb_lj_buffer_distance,
-                                            num_steps=rb_nitr,
-                                            bond_tolerance=rb_interbody_cutoff,
-                                            simulation_steps=rb_nsteps,
-                                            final_steps=rb_fsteps)
+            RB_simulation.multi_body_protocol(box_scale=args_dict['rbljscale'],
+                                              buffer_distance=args_dict['rbljbuffer'],
+                                              num_steps=args_dict['rbnitr'],
+                                              bond_tolerance=args_dict['rbcutoff'],
+                                              simulation_steps=args_dict['rbnsteps'],
+                                              final_steps=args_dict['rbfsteps'])
+        elif args_dict['rb'] == 'minimize':
+            RB_simulation.minimize_protocol(box_scale=args_dict['rbljscale'],
+                                            buffer_distance=args_dict['rbljbuffer'],
+                                            num_steps=args_dict['rbnitr'],
+                                            bond_tolerance=args_dict['rbcutoff'],
+                                            simulation_steps=args_dict['rbnsteps'],
+                                            final_steps=args_dict['rbfsteps'])
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
 
-        if vmd_on:
+        if args_dict['vmd']:
             # Kill vmd
             RB_simulation.kill_vmd()
 
@@ -5120,7 +5120,7 @@ def main():
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
 
     # Check if the restart or init file exists
-    if not cg3b_restart and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
+    if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
         CG3B_simulation.init_from_gsd(CG3B_init_gsd, CG3B_restart_filename)
     else:
         CG3B_simulation.make_snapshot()
@@ -5143,7 +5143,7 @@ def main():
     CG3B_simulation.set_particle_diameter()
 
     # If restartcg is on overwrite the move
-    CG3B_simulation.dump_settings(overwrite_movie=cg3b_restart)
+    CG3B_simulation.dump_settings(overwrite_movie=args_dict['restartcg'])
     CG3B_simulation.update_sim_parameters(cg3b_sim_parameters)
     CG3B_simulation.write_simulation_parameters(cg3b_params_filename)
 
@@ -5154,12 +5154,12 @@ def main():
     CG3B_simulation.set_logger(CG3B_log_filename)
 
     # Set IMD
-    if vmd_on:
-        CG3B_simulation.set_imd(imd_port=cg3b_port)
+    if args_dict['vmd']:
+        CG3B_simulation.set_imd(imd_port=args_dict['cgport'])
         # Write init xml
         CG3B_simulation.make_init_xml(CG3B_init_xml)
         # Write VMD init
-        CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=cg3b_port)
+        CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=args_dict['cgport'])
         # Write vmd init file
         CG3B_simulation.start_vmd()
 
@@ -5168,29 +5168,29 @@ def main():
         CG3B_simulation.expand_simulation(1.0)
 
     # Apply the coarse-grained protocol
-    if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_simulate_protocol(box_scale=cg_lj_box_scale,
-                                                     buffer_distance=cg_lj_buffer_distance,
-                                                     num_steps=cg3b_nitr,
-                                                     simulation_steps=cg3b_nsteps,
-                                                     final_steps=cg3b_fsteps,
+    if args_dict['cg'] == 'multi':
+        CG3B_simulation.multi_step_simulate_protocol(box_scale=args_dict['cgljscale'],
+                                                     buffer_distance=args_dict['cgljbuffer'],
+                                                     num_steps=args_dict['cgnitr'],
+                                                     simulation_steps=args_dict['cgnsteps'],
+                                                     final_steps=args_dict['cgfsteps'],
                                                      dt=0.0001)
-    elif cg3b_protocol == 'single':
-        CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
-                                             buffer_distance=cg_lj_buffer_distance,
-                                             num_steps=cg3b_nitr,
-                                             simulation_steps=cg3b_nsteps,
-                                             final_steps=cg3b_fsteps,
+    elif args_dict['cg'] == 'single':
+        CG3B_simulation.single_step_protocol(box_scale=args_dict['cgljscale'],
+                                             buffer_distance=args_dict['cgljbuffer'],
+                                             num_steps=args_dict['cgnitr'],
+                                             simulation_steps=args_dict['cgnsteps'],
+                                             final_steps=args_dict['cgfsteps'],
                                              dt=0.001)
-    elif cg3b_protocol == 'minimize':
-        CG3B_simulation.multi_step_minimize_protocol(box_scale=cg_lj_box_scale,
-                                                     buffer_distance=cg_lj_buffer_distance,
-                                                     num_steps=cg3b_nitr,
-                                                     simulation_steps=cg3b_nsteps,
-                                                     final_steps=cg3b_fsteps,
+    elif args_dict['cg'] == 'minimize':
+        CG3B_simulation.multi_step_minimize_protocol(box_scale=args_dict['cgljscale'],
+                                                     buffer_distance=args_dict['cgljbuffer'],
+                                                     num_steps=args_dict['cgnitr'],
+                                                     simulation_steps=args_dict['cgnsteps'],
+                                                     final_steps=args_dict['cgfsteps'],
                                                      dt=0.001)
 
-    if vmd_on:
+    if args_dict['vmd']:
         # Kill vmd
         CG3B_simulation.kill_vmd()
         # Disable IMD
