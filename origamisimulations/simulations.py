@@ -1665,11 +1665,11 @@ class CG3BodySimulation(Simulation):
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
                                                                                      # * k:1E6 (axis-angle:500)-cosine1
 
-                           'lj-h-h':        {'k': 1.0, 'r0': 2.680},  # Original k:1 r0:2.68
+                           'lj-h-h':        {'k': 1.0, 'r0': 0.000},  # Original k:1 r0:2.68
                            'lj-p-p-intrin': {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
                            'lj-p-p-inter':  {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
                            'lj-p-b':        {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
-                           'lj-b-b':        {'k': 1.0, 'r0': 0.000}}
+                           'lj-b-b':        {'k': 1.0, 'r0': 0.000}}  # Original k:1 r0:0.34
 
         # Integrator parameters
         self.nve = {True: None, False: None}
@@ -1711,6 +1711,9 @@ class CG3BodySimulation(Simulation):
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
                 misctools.color_print('ENERGY: %e' % (potential_energy))
+
+                # Get LJ Energy
+                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
 
                 # Append number of energy and number of steps to the list
                 self.minimize_energies.append(potential_energy)

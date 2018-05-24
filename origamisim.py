@@ -24,7 +24,7 @@ def main():
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
     parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
-    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=4.0)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
     parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
@@ -58,7 +58,7 @@ def main():
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=1)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e7)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
@@ -152,6 +152,7 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
+    new_origami.find_central_ssDNA_nucleotides()
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 

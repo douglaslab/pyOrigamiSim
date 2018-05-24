@@ -13,6 +13,7 @@ import gsd.hoomd
 from shutil import copyfile
 
 import origamitools.mathtools as mathtools
+import fileio.origamipdb as PDB
 
 from origamisimulations.simulations import RigidBodySimulation, CG3BodySimulation
 
@@ -1070,7 +1071,7 @@ class Origami:
             # Get scaffolds
             self.get_scaffolds()
 
-    def find_central_ssDNA_nucleotides(self, num_bodies=1):
+    def find_central_ssDNA_nucleotides(self, max_bodies=3):
         '''
         Determine center soft bodies for system expansion
         '''
@@ -1084,23 +1085,26 @@ class Origami:
             # Check if the nucleotide exists
             current_nucleotide = current_nucleotide_group.nucleotides[-1] or current_nucleotide_group.nucleotides[+1]
 
-            # Initialzie number of ssDNA nucleotides along the path
-            num_ssDNA_nucleotides = 0
+            # Temporary storage
+            temp_nucleotides = []
 
             # Start only from 5-prime starting ssDNA soft bodies
             if(current_nucleotide.prev_nucleotide and
                current_nucleotide.prev_nucleotide.nucleotide_group.type == 'dsDNA'):
                 while current_nucleotide and current_nucleotide.nucleotide_group.type == 'ssDNA':
-                    # Update number of ssDNA nucleotides
-                    num_ssDNA_nucleotides += 1
 
-                    # Check if the number reached the period
-                    if num_ssDNA_nucleotides % num_bodies == 0:
-                        # Add current nucleotide to ssDNA list
-                        self.central_ssDNA_nucleotides.append(current_nucleotide)
+                    # Add nucleotide to the list
+                    temp_nucleotides.append(current_nucleotide)
 
                     # Update current nucleotide
                     current_nucleotide = current_nucleotide.next_nucleotide
+
+            # Add the central ssDNA to the list
+            if len(temp_nucleotides) >= max_bodies:
+                # Get central ssDNA nucleotide
+                central_ssDNA = temp_nucleotides[int(len(temp_nucleotides)/2)]
+                self.central_ssDNA_nucleotides.append(central_ssDNA)
+
 
     def get_coordinates(self, vh, index):
         '''
@@ -1116,6 +1120,75 @@ class Origami:
         rev_pts  = self.part.getCoordinates(vh)[2][index]*(1, -1, 1)
 
         return {-1: rev_pts, 0: axis_pts, 1: fwd_pts}
+
+    # Prepare variables for PDB export
+    def prepare_CG3B_PDB_particles(self):
+        '''
+        Prepare CG3B PDB particles
+        '''
+        # Create PDB object
+        self.CG3B_PDB = PDB.OrigamiPDB()
+
+        # Initialize PDB start id
+        pdb_serial_id  = 1
+        pdb_chain_id   = 'A'
+        for previous_nucleotide in self.null_nucleotides_list:
+            pdb_residue_id = 1
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Create new residue
+                new_residue = PDB.OrigamiResidue()
+                new_residue.resName    = 'DN'
+                new_residue.resSeq     = pdb_residue_id
+                new_residue.nucleotide = current_nucleotide
+
+                # Assign serial ids
+                current_nucleotide.CG3B_PDB_serialId["phosphate"] = pdb_serial_id
+                current_nucleotide.CG3B_PDB_serialId["base"]      = pdb_serial_id+1
+                pdb_serial_id += 2
+
+                # Create two atoms
+                new_phosphate = PDB.OrigamiAtom()
+                new_phosphate.name       = 'P'
+                new_phosphate.serial     = current_nucleotide.CG3B_PDB_serialId["phosphate"]
+                new_phosphate.resName    = 'DN'
+                new_phosphate.chainId    = pdb_chain_id
+                new_phosphate.resSeq     = pdb_residue_id
+                new_phosphate.x          = current_nucleotide.coordinates["phosphate"][0]
+                new_phosphate.y          = current_nucleotide.coordinates["phosphate"][1]
+                new_phosphate.z          = current_nucleotide.coordinates["phosphate"][2]
+                new_phosphate.nucleotide = current_nucleotide
+                self.CG3B_PDB.atoms.append(new_phosphate)
+
+                new_base = PDB.OrigamiAtom()
+                new_base.name       = 'B'
+                new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
+                new_base.resName    = 'DN'
+                new_base.chainId    = pdb_chain_id
+                new_base.resSeq     = pdb_residue_id
+                new_base.x          = current_nucleotide.coordinates["base"][0]
+                new_base.y          = current_nucleotide.coordinates["base"][1]
+                new_base.z          = current_nucleotide.coordinates["base"][2]
+                new_base.nucleotide = current_nucleotide
+                self.CG3B_PDB.atoms.append(new_base)
+
+                # Assign chain id
+                current_nucleotide.CG3B_PDB_chainId = pdb_chain_id
+
+                # Assign residue name
+                current_nucleotide.CG3B_PDB_resName  = 'DN'
+
+                # Assign residue id
+                current_nucleotide.CG3B_PDB_resId    = pdb_residue_id
+                pdb_residue_id += 1
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+            # Update chain id
+            pdb_chain_id = chr(ord(pdb_chain_id)+1)
 
     # Rigid body simulation preparation utilities
     def prepare_RB_rigid_body_centers(self):
@@ -1556,8 +1629,6 @@ class Origami:
 
         # Iterate over every rigid body
         for body in self.rigid_bodies+self.soft_bodies:
-            # Body id
-            body_id = body.rigid_body_num
 
             # Iterate over each nucleotide group in rigid body
             for nucleotide_group in body.nucleotide_groups:
@@ -1569,8 +1640,8 @@ class Origami:
                 vh_id = nucleotide_group.vh
 
                 # Phosphate and base type names. -1 is a dummy number
-                phosphate_type = "phosphate.%d.-1" % (body_id)
-                base_type      = "base.%d.%d" % (body_id, vh_id % 2)
+                phosphate_type = "phosphate.%d.-1" % (0)
+                base_type      = "base.%d.%d" % (0, vh_id % 2)
 
                 # Make soft body types identical
                 if nucleotide_group.type == 'ssDNA':
@@ -2276,6 +2347,9 @@ class Nucleotide:
 
         # Coarse Grain Single Bead simulation parameters
         self.CG1B_sim_particle_ids        = {'base': None}
+
+        # CG3B simulation parameters
+        self.CG3B_PDB_serialId            = {'base': None, 'phosphate': None}
 
     def shrink_diameter(self, scale=0.9):
         '''

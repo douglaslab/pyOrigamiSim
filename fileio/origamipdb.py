@@ -6,7 +6,7 @@
 # @Version : $Id$
 
 
-import origamimodels.origami as origami
+#import origamimodels.origami as origami
 
 
 class OrigamiPDB:
@@ -15,6 +15,7 @@ class OrigamiPDB:
     '''
     def __init__(self):
         self.origami  = None
+        self.residues = []
         self.atoms    = []
         self.hetatms  = []
         self.bonds    = []
@@ -50,7 +51,7 @@ class OrigamiEndModel:
         file_handle.write(self.line)
 
 
-class origamiTer:
+class OrigamiTer:
     '''
     COLUMNS        DATA  TYPE    FIELD           DEFINITION
     -------------------------------------------------------------------------
@@ -62,11 +63,11 @@ class origamiTer:
     27             AChar         iCode           Insertion code.
     '''
     def __init__(self):
-        self.serial  = None
-        self.resName = None
-        self.chainID = None
-        self.resSeq  = None
-        self.iCode   = None
+        self.serial  = ''
+        self.resName = ''
+        self.chainID = ''
+        self.resSeq  = ''
+        self.iCode   = ''
 
     def write(self, file_handle):
         self.line = "{0:<6}{1:>5d}      {2:3} {3:1}{4:>4d}{5:1}\n".format("TER",
@@ -75,6 +76,24 @@ class origamiTer:
                                                                           self.chainID,
                                                                           self.resSeq,
                                                                           self.iCode)
+
+
+class OrigamiResidue:
+    '''
+    Class for Origami Residue
+    '''
+    def __init__(self):
+        self.atoms      = {}
+        self.resSeq     = ''
+        self.resName    = ''
+        self.nucleotide = None
+
+    def nucleotide_to_residue(self, origami_nucleotide):
+        '''
+        Convert nucleotide to residue
+        '''
+        self.nucleotide = origami_nucleotide
+        self.atoms = {}
 
 
 class OrigamiAtom:
@@ -114,6 +133,8 @@ class OrigamiAtom:
         self.element    = ''
         self.charge     = ''
         self.color      = ''
+
+        self.nucleotide = None
 
     def write(self, file_handle):
         format_string = ("{0:<6}{1:>4d} {2:>4}{3:1}{4:3}{5:1}{6:>4d}{7:1}   "
