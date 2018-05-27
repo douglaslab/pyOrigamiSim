@@ -77,6 +77,10 @@ class Origami:
         self.num_inserts                  = {'ssDNA': 0, 'dsDNA': 0}
         self.num_skips                    = {'ssDNA': 0, 'dsDNA': 0}
 
+        # Origami PDB object
+        self.CG3B_PDB                     = None
+        self.FULL_PDB                     = None
+
     def expand_lattice(self, scale=1.0):
         '''
         Expand the lattice by scaling the virtual helix centers
@@ -1071,7 +1075,7 @@ class Origami:
             # Get scaffolds
             self.get_scaffolds()
 
-    def find_central_ssDNA_nucleotides(self, max_bodies=3):
+    def find_central_ssDNA_nucleotides(self, max_bodies=5):
         '''
         Determine center soft bodies for system expansion
         '''
@@ -1105,7 +1109,6 @@ class Origami:
                 central_ssDNA = temp_nucleotides[int(len(temp_nucleotides)/2)]
                 self.central_ssDNA_nucleotides.append(central_ssDNA)
 
-
     def get_coordinates(self, vh, index):
         '''
         Given a vh and a index, returns (x,y,z)
@@ -1121,6 +1124,31 @@ class Origami:
 
         return {-1: rev_pts, 0: axis_pts, 1: fwd_pts}
 
+    def export_PDB(self, fname):
+        '''
+        Export PDB for the current state
+        '''
+        f = open(fname, 'w')
+        self.CG3B_PDB.write_atoms(f)
+        self.CG3B_PDB.write_bonds(f)
+        f.close()
+
+    def update_CG3B_PDB_particles(self):
+        '''
+        Update CG3B particle locations
+        '''
+        if self.CG3B_PDB is None:
+            self.prepare_CG3B_PDB_particles()
+        else:
+            for atom in self.CG3B_PDB.atoms:
+                current_nucleotide = atom.nucleotide
+                CG3B_name          = atom.CG3B_name
+
+                # Update the coordinates
+                atom.x             = current_nucleotide.coordinates[CG3B_name][0]
+                atom.y             = current_nucleotide.coordinates[CG3B_name][1]
+                atom.z             = current_nucleotide.coordinates[CG3B_name][2]
+
     # Prepare variables for PDB export
     def prepare_CG3B_PDB_particles(self):
         '''
@@ -1128,6 +1156,9 @@ class Origami:
         '''
         # Create PDB object
         self.CG3B_PDB = PDB.OrigamiPDB()
+
+        # Initialize the atoms list
+        self.CG3B_PDB.atoms = []
 
         # Initialize PDB start id
         pdb_serial_id  = 1
@@ -1138,9 +1169,13 @@ class Origami:
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
 
+                # Get rigid body number and assign chain ID
+                rigid_body_num = current_nucleotide.rigid_body.rigid_body_num
+                pdb_chain_id   = chr(ord('A')+1+rigid_body_num)
+
                 # Create new residue
                 new_residue = PDB.OrigamiResidue()
-                new_residue.resName    = 'DN'
+                new_residue.resName    = ' DN'
                 new_residue.resSeq     = pdb_residue_id
                 new_residue.nucleotide = current_nucleotide
 
@@ -1151,10 +1186,11 @@ class Origami:
 
                 # Create two atoms
                 new_phosphate = PDB.OrigamiAtom()
-                new_phosphate.name       = 'P'
+                new_phosphate.CG3B_name  = "phosphate"
+                new_phosphate.name       = ' P'
                 new_phosphate.serial     = current_nucleotide.CG3B_PDB_serialId["phosphate"]
-                new_phosphate.resName    = 'DN'
-                new_phosphate.chainId    = pdb_chain_id
+                new_phosphate.resName    = ' DN'
+                new_phosphate.chainID    = pdb_chain_id
                 new_phosphate.resSeq     = pdb_residue_id
                 new_phosphate.x          = current_nucleotide.coordinates["phosphate"][0]
                 new_phosphate.y          = current_nucleotide.coordinates["phosphate"][1]
@@ -1163,10 +1199,11 @@ class Origami:
                 self.CG3B_PDB.atoms.append(new_phosphate)
 
                 new_base = PDB.OrigamiAtom()
-                new_base.name       = 'B'
+                new_base.CG3B_name  = "base"
+                new_base.name       = ' B'
                 new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
-                new_base.resName    = 'DN'
-                new_base.chainId    = pdb_chain_id
+                new_base.resName    = ' DN'
+                new_base.chainID    = pdb_chain_id
                 new_base.resSeq     = pdb_residue_id
                 new_base.x          = current_nucleotide.coordinates["base"][0]
                 new_base.y          = current_nucleotide.coordinates["base"][1]
@@ -1178,7 +1215,7 @@ class Origami:
                 current_nucleotide.CG3B_PDB_chainId = pdb_chain_id
 
                 # Assign residue name
-                current_nucleotide.CG3B_PDB_resName  = 'DN'
+                current_nucleotide.CG3B_PDB_resName  = ' DN'
 
                 # Assign residue id
                 current_nucleotide.CG3B_PDB_resId    = pdb_residue_id
@@ -1187,8 +1224,50 @@ class Origami:
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
 
-            # Update chain id
-            pdb_chain_id = chr(ord(pdb_chain_id)+1)
+        # Prepare the bonds
+        self._prepare_CG3B_PDB_bonds()
+
+    def _prepare_CG3B_PDB_bonds(self):
+        '''
+        Prepare CG3B bonds
+        '''
+        # Initialize the bonds
+        self.CG3B_PDB.bonds = []
+
+        for previous_nucleotide in self.null_nucleotides_list:
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                current_phosphate_id = current_nucleotide.CG3B_PDB_serialId["phosphate"]
+                current_base_id      = current_nucleotide.CG3B_PDB_serialId["base"]
+
+                # Get the forward connection
+                forward_connection = current_nucleotide.forward_connection
+
+                # 1. Create the p-p and p-b bonds
+                if forward_connection:
+
+                    # Get the simulation particle ids
+                    next_phosphate_id    = forward_connection.next_nucleotide.CG3B_PDB_serialId["phosphate"]
+
+                    # Create new bonds
+                    new_bonds = PDB.OrigamiBond()
+                    new_bonds.serial1 = current_phosphate_id
+                    new_bonds.serial2 = next_phosphate_id
+                    new_bonds.serial3 = current_base_id
+
+                    self.CG3B_PDB.bonds.append(new_bonds)
+                else:
+                    # Create new bonds
+                    new_bonds = PDB.OrigamiBond()
+                    new_bonds.serial1 = current_phosphate_id
+                    new_bonds.serial2 = current_base_id
+
+                    self.CG3B_PDB.bonds.append(new_bonds)
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
 
     # Rigid body simulation preparation utilities
     def prepare_RB_rigid_body_centers(self):

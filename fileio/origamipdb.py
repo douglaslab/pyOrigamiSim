@@ -6,9 +6,6 @@
 # @Version : $Id$
 
 
-#import origamimodels.origami as origami
-
-
 class OrigamiPDB:
     '''
     PDB class for DNA origami
@@ -19,6 +16,20 @@ class OrigamiPDB:
         self.atoms    = []
         self.hetatms  = []
         self.bonds    = []
+
+    def write_atoms(self, file_handle):
+        '''
+        Write atoms
+        '''
+        for atom in self.atoms:
+            atom.write(file_handle)
+
+    def write_bonds(self, file_handle):
+        '''
+        Write bonds
+        '''
+        for bond in self.bonds:
+            bond.write(file_handle)
 
 
 class OrigamiModel:
@@ -88,13 +99,6 @@ class OrigamiResidue:
         self.resName    = ''
         self.nucleotide = None
 
-    def nucleotide_to_residue(self, origami_nucleotide):
-        '''
-        Convert nucleotide to residue
-        '''
-        self.nucleotide = origami_nucleotide
-        self.atoms = {}
-
 
 class OrigamiAtom:
     '''
@@ -128,8 +132,8 @@ class OrigamiAtom:
         self.y          = ''
         self.z          = ''
         self.xyz        = ''
-        self.occupancy  = ''
-        self.tempFactor = ''
+        self.occupancy  = 1
+        self.tempFactor = 1
         self.element    = ''
         self.charge     = ''
         self.color      = ''
@@ -137,14 +141,14 @@ class OrigamiAtom:
         self.nucleotide = None
 
     def write(self, file_handle):
-        format_string = ("{0:<6}{1:>4d} {2:>4}{3:1}{4:3}{5:1}{6:>4d}{7:1}   "
+        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3} {5:1}{6:>4d}{7:1}   "
                          "{8:>8.3f}{9:>8.3f}{10:>8.3f}{11:>6.2f}{12:>6.2f}         "
                          "{13:>2}{14:>2}\n")
         self.line  = format_string.format("ATOM",
                                           self.serial,
                                           self.name,
                                           self.altLoc,
-                                          self.resname,
+                                          self.resName,
                                           self.chainID,
                                           self.resSeq,
                                           self.iCode,
@@ -195,7 +199,7 @@ class OrigamiHetatm:
         self.color      = ''
 
     def write(self, file_handle):
-        format_string = ("{0:<6}{1:>4d} {2:>4}{3:1}{4:3}{5:1}{6:>4d}{7:1}   "
+        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3} {5:1}{6:>4d}{7:1}   "
                          "{8:>8.3f}{9:>8.3f}{10:>8.3f}{11:>6.2f}{12:>6.2f}         "
                          "{13:>2}{14:>2}\n")
         self.line  = format_string.format("HETATM",
@@ -235,10 +239,11 @@ class OrigamiBond:
         self.serial5 = ''
 
     def write(self, file_handle):
-        format_string = "{0:<6}{1:>5d}{2:>5d}{3:>5d}{4:>5d}{5:>5d}\n"
+        format_string = "{0:<6}{1:>5}{2:>5}{3:>5}{4:>5}{5:>5}\n"
         self.line = format_string.format("CONECT",
                                          self.serial1,
                                          self.serial2,
                                          self.serial3,
                                          self.serial4,
                                          self.serial5)
+        file_handle.write(self.line)

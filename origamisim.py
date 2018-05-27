@@ -169,15 +169,19 @@ def main():
     message_output       = new_origami.output_directory+'/'+root+'_messages.txt'
     RB_init_xml          = new_origami.output_directory+'/'+root+'_RB_init.xml'
     RB_init_vmd          = new_origami.output_directory+'/'+root+'_RB_vmd.init'
+    RB_init_pdb          = new_origami.output_directory+'/'+root+'_RB_init.pdb'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
     RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
+    RB_final_pdb         = new_origami.output_directory+'/'+root+'_RB_final.pdb'
     RB_log_filename      = new_origami.output_directory+'/'+root+'_RB.log'
 
     CG3B_init_xml          = new_origami.output_directory+'/'+root+'_CG3B_init.xml'
     CG3B_init_vmd          = new_origami.output_directory+'/'+root+'_CG3B_vmd.init'
+    CG3B_init_pdb          = new_origami.output_directory+'/'+root+'_CG3B_init.pdb'
     CG3B_init_gsd          = new_origami.output_directory+'/'+root+'_CG3B_init.gsd'
     CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
+    CG3B_final_pdb         = new_origami.output_directory+'/'+root+'_CG3B_final.pdb'
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
 
@@ -194,6 +198,7 @@ def main():
     new_origami.prepare_RB_harmonic_bonds()
     new_origami.prepare_RB_dummy_bonds()
     new_origami.prepare_RB_special_bonds()
+    new_origami.prepare_CG3B_PDB_particles()
 
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
@@ -234,6 +239,9 @@ def main():
 
         # Set logger
         RB_simulation.set_logger(RB_log_filename)
+
+        # Export init PDB
+        new_origami.export_PDB(RB_init_pdb)
 
         # Set IMD
         if args_dict['vmd']:
@@ -278,9 +286,13 @@ def main():
         RB_simulation.disable_logger()
 
     # Update Origami particle positions, velocities and quaternions
-    new_origami.update_from_RB_simulation(RB_final_filename)
+    new_origami.update_from_RB_simulation(RB_output_filename)
     new_origami.center_origami()
     new_origami.determine_box_dimensions()
+
+    # Export final PDB
+    new_origami.update_CG3B_PDB_particles()
+    new_origami.export_PDB(RB_final_pdb)
 
     # Prepare for CG3B simulation
     new_origami.prepare_CG3B_particles()
@@ -296,6 +308,7 @@ def main():
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
+    CG3B_simulation.set_pdb_file(CG3B_final_pdb)
 
     # Check if the restart or init file exists
     if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
@@ -308,6 +321,11 @@ def main():
 
     # Center particles
     CG3B_simulation.center_particles()
+
+    # Export final PDB
+    new_origami.update_from_CG3B_simulation(CG3B_init_gsd)
+    new_origami.update_CG3B_PDB_particles()
+    new_origami.export_PDB(CG3B_init_pdb)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()

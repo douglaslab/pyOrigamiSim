@@ -468,6 +468,12 @@ class Simulation:
         '''
         self.movie_filename = gsd_file
 
+    def set_pdb_file(self, pdb_file):
+        '''
+        Set Pdb file name
+        '''
+        self.pdb_filename = pdb_file
+
     def determine_box_dimensions(self, scale=2.0):
         '''
         Estimate the box dimensions from particle coordinates
@@ -1135,7 +1141,9 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
-        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+        # Then perform minimize
+        self.minimize(time_step=0.00001, nve_steps=simulation_steps)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
@@ -1681,6 +1689,14 @@ class CG3BodySimulation(Simulation):
         # Steps per unit of execution
         self.unit_steps = 1e3
 
+    def update_export_PDB(self):
+        '''
+        Update origami particle positions and export PDB
+        '''
+        self.origami.update_from_CG3B_simulation(self.movie_filename)
+        self.origami.update_CG3B_PDB_particles()
+        self.origami.export_PDB(self.pdb_filename)
+
     def minimize(self, time_step=0.001, nve_steps=1e6,
                  box_scale=2.0, buffer_distance=10.0,
                  include_crossover=True):
@@ -1844,10 +1860,16 @@ class CG3BodySimulation(Simulation):
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
+                # Write PDB output
+                self.update_export_PDB()
+
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
             self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
+
+            # Write PDB output
+            self.update_export_PDB()
 
         except RuntimeError as err:
             # Catch error
@@ -1885,6 +1907,9 @@ class CG3BodySimulation(Simulation):
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
 
+                # Write PDB output
+                self.update_export_PDB()
+
             # 3. Turn off b-b-cross and b-b-soft bonds
             misctools.color_print('b-b-cross & b-b-soft OFF')
 
@@ -1898,12 +1923,19 @@ class CG3BodySimulation(Simulation):
 
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
+            # Write PDB output
+            self.update_export_PDB()
+
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
 
             self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps,
                                            include_crossover=True)
+
+            # Write PDB output
+            self.update_export_PDB()
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -1956,6 +1988,9 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+                # Write PDB output
+                self.update_export_PDB()
+
             # 3. Turn off b-b-cross and b-b-soft bonds
             misctools.color_print('b-b-cross & b-b-soft OFF')
 
@@ -1973,11 +2008,18 @@ class CG3BodySimulation(Simulation):
             self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
             self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+            # Write PDB output
+            self.update_export_PDB()
+
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
 
             self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
+
+            # Write PDB output
+            self.update_export_PDB()
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
