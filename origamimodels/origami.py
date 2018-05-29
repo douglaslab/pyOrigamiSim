@@ -2076,7 +2076,7 @@ class Origami:
             particle_type_id = CG3B_simulation_particle_typeids[particle_id]
 
             # Particle type
-            particle_type = CG3B_simulation_particle_types[particle_type_id]
+            particle_type = CG3B_simulation_particle_types[particle_type_id].split('.')[0]
 
             # Update the positions of particles
             for nucleotide in nucleotides:

@@ -286,7 +286,7 @@ def main():
         RB_simulation.disable_logger()
 
     # Update Origami particle positions, velocities and quaternions
-    new_origami.update_from_RB_simulation(RB_output_filename)
+    new_origami.update_from_RB_simulation(RB_final_filename)
     new_origami.center_origami()
     new_origami.determine_box_dimensions()
 
