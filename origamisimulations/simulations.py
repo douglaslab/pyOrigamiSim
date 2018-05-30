@@ -1699,7 +1699,7 @@ class CG3BodySimulation(Simulation):
 
     def minimize(self, time_step=0.001, nve_steps=1e6,
                  box_scale=2.0, buffer_distance=10.0,
-                 include_crossover=True):
+                 include_crossover=True, pdb_save_steps=1e5):
         '''
         Minimization routine
         '''
@@ -1715,6 +1715,12 @@ class CG3BodySimulation(Simulation):
         # Store the energies
         self.minimize_energies = []
         self.minimize_numsteps = []
+
+        # PDB step counter
+        final_pdb_save_step = 0
+
+        # Total step counter
+        total_steps = 0
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
@@ -1724,9 +1730,12 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+                # Update total steps
+                total_steps += chunk_steps
+
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                misctools.color_print('ENERGY: %e' % (potential_energy))
+                misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
 
                 # Get LJ Energy
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
@@ -1734,6 +1743,13 @@ class CG3BodySimulation(Simulation):
                 # Append number of energy and number of steps to the list
                 self.minimize_energies.append(potential_energy)
                 self.minimize_numsteps.append(chunk_steps)
+
+                # Update and export PDB
+                if total_steps >= final_pdb_save_step+pdb_save_steps:
+                    self.update_export_PDB()
+
+                    # Update final PDB save step
+                    final_pdb_save_step = total_steps
 
         except RuntimeError as err:
             # Catch error

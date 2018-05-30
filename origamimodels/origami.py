@@ -1145,9 +1145,9 @@ class Origami:
                 CG3B_name          = atom.CG3B_name
 
                 # Update the coordinates
-                atom.x             = current_nucleotide.coordinates[CG3B_name][0]
-                atom.y             = current_nucleotide.coordinates[CG3B_name][1]
-                atom.z             = current_nucleotide.coordinates[CG3B_name][2]
+                atom.x             = 10.0*current_nucleotide.coordinates[CG3B_name][0]
+                atom.y             = 10.0*current_nucleotide.coordinates[CG3B_name][1]
+                atom.z             = 10.0*current_nucleotide.coordinates[CG3B_name][2]
 
     # Prepare variables for PDB export
     def prepare_CG3B_PDB_particles(self):
@@ -1175,7 +1175,7 @@ class Origami:
 
                 # Create new residue
                 new_residue = PDB.OrigamiResidue()
-                new_residue.resName    = ' DN'
+                new_residue.resName    = ' DA'
                 new_residue.resSeq     = pdb_residue_id
                 new_residue.nucleotide = current_nucleotide
 
@@ -1189,12 +1189,12 @@ class Origami:
                 new_phosphate.CG3B_name  = "phosphate"
                 new_phosphate.name       = ' P'
                 new_phosphate.serial     = current_nucleotide.CG3B_PDB_serialId["phosphate"]
-                new_phosphate.resName    = ' DN'
+                new_phosphate.resName    = ' DA'
                 new_phosphate.chainID    = pdb_chain_id
                 new_phosphate.resSeq     = pdb_residue_id
-                new_phosphate.x          = current_nucleotide.coordinates["phosphate"][0]
-                new_phosphate.y          = current_nucleotide.coordinates["phosphate"][1]
-                new_phosphate.z          = current_nucleotide.coordinates["phosphate"][2]
+                new_phosphate.x          = 10.0*current_nucleotide.coordinates["phosphate"][0]
+                new_phosphate.y          = 10.0*current_nucleotide.coordinates["phosphate"][1]
+                new_phosphate.z          = 10.0*current_nucleotide.coordinates["phosphate"][2]
                 new_phosphate.nucleotide = current_nucleotide
                 self.CG3B_PDB.atoms.append(new_phosphate)
 
@@ -1202,12 +1202,12 @@ class Origami:
                 new_base.CG3B_name  = "base"
                 new_base.name       = ' B'
                 new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
-                new_base.resName    = ' DN'
+                new_base.resName    = ' DA'
                 new_base.chainID    = pdb_chain_id
                 new_base.resSeq     = pdb_residue_id
-                new_base.x          = current_nucleotide.coordinates["base"][0]
-                new_base.y          = current_nucleotide.coordinates["base"][1]
-                new_base.z          = current_nucleotide.coordinates["base"][2]
+                new_base.x          = 10.0*current_nucleotide.coordinates["base"][0]
+                new_base.y          = 10.0*current_nucleotide.coordinates["base"][1]
+                new_base.z          = 10.0*current_nucleotide.coordinates["base"][2]
                 new_base.nucleotide = current_nucleotide
                 self.CG3B_PDB.atoms.append(new_base)
 
@@ -1215,7 +1215,7 @@ class Origami:
                 current_nucleotide.CG3B_PDB_chainId = pdb_chain_id
 
                 # Assign residue name
-                current_nucleotide.CG3B_PDB_resName  = ' DN'
+                current_nucleotide.CG3B_PDB_resName  = ' DA'
 
                 # Assign residue id
                 current_nucleotide.CG3B_PDB_resId    = pdb_residue_id
