@@ -63,6 +63,8 @@ def main():
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
+    parser.add_argument("-cgtemp", "--cgtemp", type=float, help="CG3B final langevin dynamics temperature in kT",
+                        default=1.0)
 
     parser.add_argument("-circularize",   "--circularize",  action='store_true',
                         help="Circularize scaffolds prior to simulation")
@@ -96,6 +98,7 @@ def main():
                  'cgnsteps':   args.cgnsteps,
                  'cgfsteps':   args.cgfsteps,
                  'cgparams':   args.cgparams,
+                 'cgtemp':     args.cgtemp,
                  'restartcg':  args.restartcg,
                  'circularize': args.circularize,
                  'rbport':      args.rbport,
@@ -309,6 +312,7 @@ def main():
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
     CG3B_simulation.set_pdb_file(CG3B_final_pdb)
+    CG3B_simulation.set_temperature(args_dict['cgtemp'])
 
     # Check if the restart or init file exists
     if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):

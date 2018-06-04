@@ -82,6 +82,16 @@ class Simulation:
         # Minimization parameters
         self.unit_steps              = 1e3
 
+        # Temperature for langevin dynamics
+        self.kT_langevin             = 1.0
+
+    def set_temperature(self,kT=1.0):
+
+        '''
+        Set kT for final langevin dynamics simulations
+        '''
+        self.kT_langevin = kT
+
     def partition_simulation_times(self, total_time, unit_time=1000):
         '''
         Partition simulation times into chunks
@@ -818,7 +828,7 @@ class RigidBodySimulation(Simulation):
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                misctools.color_print('ENERGY: %e' % (potential_energy))
+                misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
 
         except RuntimeError as err:
             # Catch error
@@ -1881,7 +1891,7 @@ class CG3BodySimulation(Simulation):
 
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
 
             # Write PDB output
@@ -1945,7 +1955,7 @@ class CG3BodySimulation(Simulation):
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
 
-            self.set_langevin_simulation_settings(time_step=0.0001, include_crossover=True)
+            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps,
                                            include_crossover=True)
 
@@ -2030,7 +2040,7 @@ class CG3BodySimulation(Simulation):
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
 
-            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.set_langevin_simulation_settings(time_step=dt, kT=self.kT_langevin, include_crossover=True)
             self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
 
             # Write PDB output
