@@ -941,6 +941,7 @@ class Origami:
             first_nucleotide = previous_nucleotide.next_nucleotide
 
             while previous_nucleotide.next_nucleotide:
+
                 # Get the current nucleotide
                 current_nucleotide           = previous_nucleotide.next_nucleotide
 
@@ -1093,8 +1094,8 @@ class Origami:
             temp_nucleotides = []
 
             # Start only from 5-prime starting ssDNA soft bodies
-            if(current_nucleotide.prev_nucleotide and
-               current_nucleotide.prev_nucleotide.nucleotide_group.type == 'dsDNA'):
+            if(current_nucleotide.reverse_connection and
+               current_nucleotide.reverse_connection.next_nucleotide.nucleotide_group.type == 'dsDNA'):
                 while current_nucleotide and current_nucleotide.nucleotide_group.type == 'ssDNA':
 
                     # Add nucleotide to the list
@@ -2400,7 +2401,7 @@ class Nucleotide:
         self.coordinates_preshift         = {'base': None, 'phosphate': None}
         self.velocities                   = {'base': np.array([0.0, 0.0, 0.0]), 'phosphate': np.array([0.0, 0.0, 0.0])}
 
-        # Next nucleotide
+        # Previous and next nucleotides
         self.next_nucleotide              = None
         self.prev_nucleotide              = None
 
