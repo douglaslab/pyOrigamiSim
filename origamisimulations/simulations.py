@@ -12,6 +12,7 @@ import os
 import math
 import numpy as np
 import gsd.hoomd
+import shutil
 
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
 from hoomd import md
@@ -478,11 +479,36 @@ class Simulation:
         '''
         self.movie_filename = gsd_file
 
+    def set_backup_gsd(self, gsd_file):
+        '''
+        Set backup movie gsd file
+        '''
+        self.backup_filename = gsd_file
+
     def set_pdb_file(self, pdb_file):
         '''
         Set Pdb file name
         '''
         self.pdb_filename = pdb_file
+
+    def save_backup_gsd(self, step_number):
+        '''
+        Save backup gsd
+        '''
+        if os.path.isfile(self.movie_filename):
+            # Read movie trajectories
+            movie_trajectories = gsd.hoomd.open(self.movie_filename, mode='rb')
+
+            # Open backup file for write
+            if os.path.isfile(self.backup_filename):
+                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='rb+')
+            else:
+                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='wb')
+
+            # Append the backup file
+            backup_trajectories.append(movie_trajectories[-1])
+
+        return 1
 
     def determine_box_dimensions(self, scale=2.0):
         '''
@@ -590,10 +616,16 @@ class Simulation:
             self.system.dihedrals.add(bond_type, particle_id_1, particle_id_2, particle_id_3, particle_id_4)
 
     def run(self, num_steps=1e5):
-        run(num_steps, limit_multiple=1e4)
+        limit_steps  = int(num_steps/10)
+
+        run(num_steps, limit_multiple=limit_steps, callback_period=int(self.gsd_dump_period),
+            callback=self.save_backup_gsd)
 
     def run_upto(self, num_steps=1e5):
-        run_upto(num_steps, limit_multiple=1e4)
+        limit_steps  = int(num_steps/10)
+
+        run_upto(num_steps, limit_multiple=limit_steps, callback_period=int(self.gsd_dump_period),
+                 callback=self.save_backup_gsd)
 
     def read_gsd(self):
         '''
@@ -611,7 +643,7 @@ class Simulation:
             self.num_steps += nve_steps
 
             self.nve.enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.nve.disable()
 
         # 2. Use nvt integrator
@@ -619,7 +651,7 @@ class Simulation:
             self.num_steps += nvt_steps
 
             self.nvt.enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.nvt.disable()
 
         # 3. Use langevin integrator
@@ -627,7 +659,7 @@ class Simulation:
             self.num_steps += langevin_steps
 
             self.langevin.enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.langevin.disable()
 
     def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
@@ -637,20 +669,20 @@ class Simulation:
         # 1. Use nve integrator
         if nve_steps:
             self.nve.enable()
-            run(nve_steps)
+            self.run(nve_steps)
             self.nve.disable()
 
         # 2. Use nvt integrator
         if nvt_steps:
             self.nvt.enable()
-            run(nvt_steps)
+            self.run(nvt_steps)
             self.nvt.disable()
 
         # 3. Use langevin integrator
         if langevin_steps:
 
             self.langevin.enable()
-            run(langevin_steps)
+            self.run(langevin_steps)
             self.langevin.disable()
 
     def create_dummy_bonds(self):
@@ -684,6 +716,8 @@ class Simulation:
         '''
         Dump settings
         '''
+        # Save dump period
+        self.gsd_dump_period = save_period
 
         # Restart dump
         self.restart_dump = dump.gsd(self.restart_filename,
@@ -2371,7 +2405,7 @@ class CG3BodySimulation(Simulation):
             self.num_steps += nve_steps
 
             self.nve[include_crossover].enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.nve[include_crossover].disable()
 
         # 2. Use nvt integrator
@@ -2379,7 +2413,7 @@ class CG3BodySimulation(Simulation):
             self.num_steps += nvt_steps
 
             self.nvt[include_crossover].enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.nvt[include_crossover].disable()
 
         # 3. Use langevin integrator
@@ -2387,7 +2421,7 @@ class CG3BodySimulation(Simulation):
             self.num_steps += langevin_steps
 
             self.langevin[include_crossover].enable()
-            run_upto(self.num_steps)
+            self.run_upto(self.num_steps)
             self.langevin[include_crossover].disable()
 
     def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
@@ -2399,18 +2433,18 @@ class CG3BodySimulation(Simulation):
             self.num_steps += nve_steps
 
             self.nve[include_crossover].enable()
-            run_upto(self.num_steps)
+            self.run(self.num_steps)
             self.nve[include_crossover].disable()
 
         # 2. Use nvt integrator
         if nvt_steps > 0:
             self.nvt[include_crossover].enable()
-            run(nvt_steps)
+            self.run(nvt_steps)
             self.nvt[include_crossover].disable()
 
         # 3. Use langevin integrator
         if langevin_steps > 0:
 
             self.langevin[include_crossover].enable()
-            run(langevin_steps)
+            self.run(langevin_steps)
             self.langevin[include_crossover].disable()

@@ -175,6 +175,7 @@ def main():
     RB_init_pdb          = new_origami.output_directory+'/'+root+'_RB_init.pdb'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
+    RB_backup_filename   = new_origami.output_directory+'/'+root+'_RB_backup.gsd'
     RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
     RB_final_pdb         = new_origami.output_directory+'/'+root+'_RB_final.pdb'
     RB_log_filename      = new_origami.output_directory+'/'+root+'_RB.log'
@@ -186,6 +187,7 @@ def main():
     CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
     CG3B_final_pdb         = new_origami.output_directory+'/'+root+'_CG3B_final.pdb'
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
+    CG3B_backup_filename   = new_origami.output_directory+'/'+root+'_CG3B_backup.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
 
     args_filename        = new_origami.output_directory+'/args.yaml'
@@ -212,6 +214,7 @@ def main():
     RB_simulation.initialize_relax_md(args_dict['gpu'], args_dict['cpu'], args_dict['verbose'], message_output)
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
+    RB_simulation.set_backup_gsd(RB_backup_filename)
     RB_simulation.estimate_spherical_proj_params()
 
     # Read simulation parameters
@@ -311,6 +314,7 @@ def main():
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
+    CG3B_simulation.set_backup_gsd(CG3B_backup_filename)
     CG3B_simulation.set_pdb_file(CG3B_final_pdb)
     CG3B_simulation.set_temperature(args_dict['cgtemp'])
 
