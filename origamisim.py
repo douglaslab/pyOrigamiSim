@@ -42,7 +42,7 @@ def main():
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
     parser.add_argument("-rbcutoff", "--rbcutoff", type=float,
-                        help="RB interbody distance cutoff value to end the multistep iteration", default=10.0)
+                        help="RB interbody distance cutoff value to end the multistep iteration", default=15.0)
     parser.add_argument("-rbnitr", "--rbnitr", type=int,
                         help="Number of iterations for the RB multistep protocol", default=10)
     parser.add_argument("-rbnsteps", "--rbnsteps", type=int,

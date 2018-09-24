@@ -1718,9 +1718,9 @@ class CG3BodySimulation(Simulation):
                                                                                      # * k:1E6 (axis-angle:500)-cosine1
 
                            'lj-h-h':        {'k': 1.0, 'r0': 0.000},  # Original k:1 r0:2.68
-                           'lj-p-p-intrin': {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
-                           'lj-p-p-inter':  {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
-                           'lj-p-b':        {'k': 1.0, 'r0': 1.000},  # Original k:1 r0:1.00
+                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
+                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
+                           'lj-p-b':        {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
                            'lj-b-b':        {'k': 1.0, 'r0': 0.000}}  # Original k:1 r0:0.34
 
         # Integrator parameters
