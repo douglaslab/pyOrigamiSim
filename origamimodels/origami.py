@@ -2197,12 +2197,10 @@ class Connection:
         self.type                     = None
         self.crossover_distance       = 1.5
 
-    def is_dsDNA_connection(self):
-        if self.is_rigid():
-            return True
-        elif(self.is_soft() and
-             self.current_nucleotide_group.is_dsDNA() and
-             self.next_nucleotide_group.is_dsDNA()):
+    def is_far_dsDNA_connection(self):
+        if(self.is_soft() and
+           self.current_nucleotide_group.is_dsDNA() and
+           self.next_nucleotide_group.is_dsDNA()):
 
             # Get directions
             current_direction = self.current_nucleotide.direction
@@ -2219,6 +2217,20 @@ class Connection:
                 return True
             else:
                 return False
+        else:
+            return False
+
+    def is_near_dsDNA_connection(self):
+        if self.is_rigid():
+            return True
+        else:
+            return False
+
+    def is_dsDNA_connection(self):
+        if self.is_near_dsDNA_connection():
+            return True
+        elif self.is_far_dsDNA_connection():
+            return True
         else:
             return False
 

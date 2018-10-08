@@ -1695,16 +1695,16 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.68},     # Original k:1000
-                           'p-p-cross': {'k': 1000, 'r0': 0.68},     # Original k:1000
-                           'p-p-soft':  {'k': 1000, 'r0': 0.68},     # Original k:1000
-                           'p-b': {'k': 1000,       'r0': 1.00},     # Original k:1000
-                           'b-b': {'k': 1000,       'r0': 0.34},     # Original k:1000
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.680},     # Original k:1000
+                           'p-p-cross': {'k': 1000, 'r0': 0.680},     # Original k:1000
+                           'p-p-soft':  {'k': 1000, 'r0': 0.680},     # Original k:1000
+                           'p-b': {'k': 1000,       'r0': 1.000},     # Original k:1000
+                           'b-b': {'k': 1000,       'r0': 0.332},     # Original k:1000
 
                            'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
                            'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 1000  r0: np.pi
+                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
@@ -1717,11 +1717,13 @@ class CG3BodySimulation(Simulation):
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
                                                                                      # * k:1E6 (axis-angle:500)-cosine1
 
-                           'lj-h-h':        {'k': 1.0, 'r0': 0.000},  # Original k:1 r0:2.68
-                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
-                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
-                           'lj-p-b':        {'k': 1.0, 'r0': 0.600},  # Original k:1 r0:1.00
-                           'lj-b-b':        {'k': 1.0, 'r0': 0.000}}  # Original k:1 r0:0.34
+                           'lj-h-h':        {'k': 1.0, 'r0': 0.000},  # Original k:1 r0:3.00
+                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
+                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
+                           'lj-p-b':        {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
+                           'lj-b-b':        {'k': 1.0, 'r0': 0.000},
+
+                           'el-p-p':        {'k': 1.0, 'r0': 1.000}}  # Original k:1 r0:1.00
 
         # Integrator parameters
         self.nve = {True: None, False: None}
@@ -1915,6 +1917,14 @@ class CG3BodySimulation(Simulation):
 
         # Disable bb-potentials
         self.disable_bb_potentials()
+
+        # Turn on electrostatics repulsion
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
+        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+
+        # Write PDB output
+        self.update_export_PDB()
+
         try:
             for i in range(num_steps):
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
@@ -1944,6 +1954,15 @@ class CG3BodySimulation(Simulation):
         misctools.color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        # Turn on electrostatics repulsion
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
+        self.disable_harmonic_dihedrals()
+        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+
+        # Write PDB output
+        self.update_export_PDB()
+
         try:
             for i in range(num_steps):
 
@@ -2010,6 +2029,14 @@ class CG3BodySimulation(Simulation):
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+        # Turn on electrostatics repulsion
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
+        self.disable_harmonic_dihedrals()
+        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+
+        # Write PDB output
+        self.update_export_PDB()
+
         try:
             for i in range(num_steps):
 
@@ -2068,6 +2095,18 @@ class CG3BodySimulation(Simulation):
             self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
             self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+            # 4. Activate electrostatics phosphate-phosphate repulsion
+            misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
+            self.turn_on_electrostatics()
+
+            self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
             # Write PDB output
             self.update_export_PDB()
 
@@ -2101,6 +2140,25 @@ class CG3BodySimulation(Simulation):
 
         # Read the snapshot and create neighbor list
         self.system = init.read_snapshot(self.snapshot)
+
+    def turn_on_electrostatics(self):
+        '''
+        Turn on electrostatics repulsion between phosphates
+        '''
+        self.update_lj_potentials('p-p-intrin', self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
+        self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
+
+    def ramp_up_electrostatics(self, nsteps=4, simulation_steps=1e5, dt=0.001):
+        '''
+        Ramp up eceltrostatics gradually
+        '''
+        lj_r0_list = np.linspace(self.sim_params['lj-p-p-intrin']['r0'], self.sim_params['el-p-p']['r0'], num=nsteps)
+
+        # Go through all the r0 in list
+        for r0 in lj_r0_list:
+            self.update_lj_potentials('p-p-intrin', self.sim_params['el-p-p']['k'], r0)
+            self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], r0)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
     def get_lj_energy(self):
         '''
@@ -2137,7 +2195,6 @@ class CG3BodySimulation(Simulation):
         # Make all interactions off
         self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
                                          epsilon=0.0, sigma=max_sigma, r_cut=0)
-
         # Set LJ parameters for all pair types
         for lj_name in self.lj_map:
             for type_a, type_b in self.lj_map[lj_name]:
@@ -2152,9 +2209,9 @@ class CG3BodySimulation(Simulation):
         # Set LJ parameters for all pair types
         if lj_name in self.lj_map:
             for type_a, type_b in self.lj_map[lj_name]:
-                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon[lj_name],
-                                                 sigma=self.lj_sigma[lj_name],
-                                                 r_cut=self.lj_sigma[lj_name]*2.0**(1.0/6))
+                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=lj_epsilon,
+                                                 sigma=lj_sigma,
+                                                 r_cut=lj_sigma*2.0**(1.0/6))
 
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
