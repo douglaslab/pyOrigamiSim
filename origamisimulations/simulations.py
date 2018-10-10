@@ -1701,8 +1701,8 @@ class CG3BodySimulation(Simulation):
                            'p-b': {'k': 1000,       'r0': 1.000},     # Original k:1000
                            'b-b': {'k': 1000,       'r0': 0.332},     # Original k:1000
 
-                           'b-b-cross': {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
-                           'b-b-soft':  {'k': 2000, 'r0': 2.68},     # Original k:2000 r0:2.68
+                           'b-b-cross': {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
+                           'b-b-soft':  {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
 
                            'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
@@ -1898,11 +1898,13 @@ class CG3BodySimulation(Simulation):
                                                            Ly=math.ceil(self.expansion_factor*self.Lmax),
                                                            Lz=math.ceil(self.expansion_factor*self.Lmax)),
                                            particle_types=self.particle_types,
-                                           bond_types=['p-p-rigid', 'p-p-soft', 'p-p-cross', 'b-b', 'p-b',
+                                           bond_types=['p-p-rigid-near', 'p-p-rigid-far',
+                                                       'p-p-soft', 'p-p-cross', 'b-b-far', 'b-b-near', 'p-b',
                                                        'b-b-soft', 'b-b-cross'],
-                                           angle_types=['axis-angle', 'p-b-p-angle', 'b-b-p-angle',
+                                           angle_types=['axis-angle-near', 'b-b-p-angle-near',
+                                                        'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
                                                         'b-b-cross-angle', 'b-b-soft-angle'],
-                                           dihedral_types=['backbone-dihedral']
+                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far']
                                            )
 
     def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
@@ -1933,6 +1935,12 @@ class CG3BodySimulation(Simulation):
                 # Write PDB output
                 self.update_export_PDB()
 
+            # Enable far potentials
+            misctools.color_print('CG3B FAR POTENTIALS ON')
+            self.enable_far_potentials()
+            self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
             self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
@@ -1954,6 +1962,9 @@ class CG3BodySimulation(Simulation):
         misctools.color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        # Disable far potentials
+        self.disable_far_potentials()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
@@ -1991,15 +2002,15 @@ class CG3BodySimulation(Simulation):
 
             # 3. Turn off b-b-cross and b-b-soft bonds
             misctools.color_print('b-b-cross & b-b-soft OFF')
-
-            self.update_harmonic_bond('b-b-cross', spring_constant=0)
-            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
-
-            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
-            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
+            self.disable_bb_potentials()
 
             misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
+            # Enable far potentials
+            misctools.color_print('CG3B FAR POTENTIALS ON')
+            self.enable_far_potentials()
+            self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # Write PDB output
@@ -2028,6 +2039,9 @@ class CG3BodySimulation(Simulation):
         misctools.color_print('CG3B MULTI STEP SIMULATE PROTOCOL')
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        # Disable far potentials
+        self.disable_far_potentials()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
@@ -2080,12 +2094,7 @@ class CG3BodySimulation(Simulation):
 
             # 3. Turn off b-b-cross and b-b-soft bonds
             misctools.color_print('b-b-cross & b-b-soft OFF')
-
-            self.update_harmonic_bond('b-b-cross', spring_constant=0)
-            self.update_harmonic_bond('b-b-soft',  spring_constant=0)
-
-            self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
-            self.update_harmonic_angle('b-b-soft-angle',  spring_constant=0)
+            self.disable_bb_potentials()
 
             self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
             self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -2096,8 +2105,8 @@ class CG3BodySimulation(Simulation):
             self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # 4. Activate electrostatics phosphate-phosphate repulsion
-            misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-            self.turn_on_electrostatics()
+            misctools.color_print('CG3B FAR POTENTIALS ON')
+            self.enable_far_potentials()
 
             self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
             self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -2148,7 +2157,7 @@ class CG3BodySimulation(Simulation):
         self.update_lj_potentials('p-p-intrin', self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
         self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
 
-    def ramp_up_electrostatics(self, nsteps=4, simulation_steps=1e5, dt=0.001):
+    def ramp_up_electrostatics(self, nsteps=2, simulation_steps=1e5, dt=0.001):
         '''
         Ramp up eceltrostatics gradually
         '''
@@ -2218,14 +2227,17 @@ class CG3BodySimulation(Simulation):
         Set harmonic bonds
         '''
         self.harmonic_bond = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
 
-        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
-        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',       k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',       k=soft_spring_constant, r0=3.000)
 
     def disable_bb_potentials(self):
         '''
@@ -2261,26 +2273,34 @@ class CG3BodySimulation(Simulation):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',       k=rigid_spring_constant, r0=1.000)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
 
-        self.harmonic_bond.bond_coeff.set('b-b-cross', k=soft_spring_constant, r0=2.680)
-        self.harmonic_bond.bond_coeff.set('b-b-soft',  k=soft_spring_constant, r0=2.680)
+        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('p-p-soft',       k=soft_spring_constant,  r0=0.680)
+        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
+        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
+
+        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
+        self.harmonic_bond.bond_coeff.set('b-b-soft',       k=soft_spring_constant, r0=3.000)
 
     def params_to_harmonic_bonds(self):
         '''
         Update harmonic bond parameters from the sim params dictionary
         '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid', k=self.sim_params['p-p-rigid']['k'],
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=self.sim_params['p-p-rigid']['k'],
                                           r0=self.sim_params['p-p-rigid']['r0'])
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
+                                          r0=self.sim_params['p-p-rigid']['r0'])
+
         self.harmonic_bond.bond_coeff.set('p-p-cross', k=self.sim_params['p-p-cross']['k'],
                                           r0=self.sim_params['p-p-cross']['r0'])
         self.harmonic_bond.bond_coeff.set('p-p-soft', k=self.sim_params['p-p-soft']['k'],
                                           r0=self.sim_params['p-p-soft']['r0'])
-        self.harmonic_bond.bond_coeff.set('b-b', k=self.sim_params['b-b']['k'],
+        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
+                                          r0=self.sim_params['b-b']['r0'])
+        self.harmonic_bond.bond_coeff.set('b-b-near', k=self.sim_params['b-b']['k'],
                                           r0=self.sim_params['b-b']['r0'])
         self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
                                           r0=self.sim_params['p-b']['r0'])
@@ -2295,23 +2315,29 @@ class CG3BodySimulation(Simulation):
         Set harmonic bonds
         '''
         self.harmonic_angle = md.angle.harmonic()
-        self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
+        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
 
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',   k=spring_constant, t0=0.5*np.pi)
 
     def update_harmonic_angles(self, spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_angle.angle_coeff.set('axis-angle',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
+        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
 
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
+
+        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-soft-angle',   k=spring_constant, t0=0.5*np.pi)
 
     def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
         '''
@@ -2327,15 +2353,24 @@ class CG3BodySimulation(Simulation):
         '''
         Update harmonic angle parameters from the sim params dicionary
         '''
-        self.harmonic_angle.angle_coeff.set('axis-angle',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
         self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=self.sim_params['p-b-p-angle']['k'],
                                             t0=self.sim_params['p-b-p-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle', k=self.sim_params['b-b-p-angle']['k'],
+
+        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=self.sim_params['axis-angle']['k'],
+                                            t0=self.sim_params['axis-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=self.sim_params['b-b-p-angle']['k'],
+                                            t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
+                                            t0=self.sim_params['axis-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
                                             t0=self.sim_params['b-b-p-angle']['r0'])
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
                                             t0=self.sim_params['b-b-cross-angle']['r0'])
+
         self.harmonic_angle.angle_coeff.set('b-b-soft-angle', k=self.sim_params['b-b-soft-angle']['k'],
                                             t0=self.sim_params['b-b-soft-angle']['r0'])
 
@@ -2356,22 +2391,75 @@ class CG3BodySimulation(Simulation):
         Set harmonic dihedral
         '''
         self.dtable = md.dihedral.table(width=1000)
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=mathtools.cosine_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=mathtools.cosine_dihedral,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=mathtools.cosine_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
 
     def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
         Update harmonic dihedrals
         '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=mathtools.cosine_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=mathtools.cosine_dihedral,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=mathtools.cosine_dihedral,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+
+    def update_harmonic_dihedral(self, dihedral_name, spring_constant=None, dihedral_angle=None):
+        '''
+        Update harmonic angle
+        '''
+        if spring_constant is not None and spring_angle is not None:
+            self.dtable.dihedral_coeff.set(dihedral_name, func=mathtools.cosine_dihedral,
+                                           coeff=dict(kappa=spring_constant, theta0=dihedral_angle))
 
     def params_to_harmonic_dihedrals(self):
         '''
         Update harmonic dihedral parameters from sim params
         '''
 
-        self.dtable.dihedral_coeff.set('backbone-dihedral', func=mathtools.cosine_dihedral,
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=mathtools.cosine_dihedral,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=mathtools.cosine_dihedral,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+
+    def disable_far_potentials(self):
+        '''
+        Disable far potentials
+        '''
+        self.harmonic_bond.bond_coeff.set('b-b-far', k=0,
+                                          r0=self.sim_params['b-b']['r0'])
+
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=0,
+                                          r0=self.sim_params['p-p-rigid']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=0,
+                                            t0=self.sim_params['axis-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=0,
+                                            t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=mathtools.cosine_dihedral,
+                                       coeff=dict(kappa=0,
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+
+    def enable_far_potentials(self):
+        '''
+        Enable far potentials
+        '''
+        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
+                                          r0=self.sim_params['b-b']['r0'])
+        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
+                                          r0=self.sim_params['p-p-rigid']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
+                                            t0=self.sim_params['axis-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
+                                            t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=mathtools.cosine_dihedral,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
 

@@ -1813,7 +1813,7 @@ class Origami:
                 current_group = forward_connection.current_nucleotide.nucleotide_group if forward_connection else None
                 next_group = forward_connection.next_nucleotide.nucleotide_group if forward_connection else None
 
-                # 1. Create phosphate-phosphate bond
+                # 1. Create phosphate-phosphate and base-base bond
                 if forward_connection:
 
                     # Get the simulation particle ids
@@ -1822,9 +1822,16 @@ class Origami:
 
                     current_base_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
                     next_base_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
                     # Add the phosphate bond to dictionary
-                    if forward_connection.is_dsDNA_connection():
-                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-rigid"
+                    if forward_connection.is_near_dsDNA_connection():
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-rigid-near"
+                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-near"
+
+                    elif forward_connection.is_far_dsDNA_connection():
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-rigid-far"
+                        self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-far"
+
                     elif forward_connection.is_crossover():
                         self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-cross"
                         self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-cross"
@@ -1832,6 +1839,7 @@ class Origami:
                         #  Add crossover particles to list
                         self.CG3B_simulation.crossover_particles.append(current_phosphate_id)
                         self.CG3B_simulation.crossover_particles.append(next_phosphate_id)
+
                     else:
                         self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-soft"
 
@@ -1844,17 +1852,7 @@ class Origami:
                            current_group.type == 'dsDNA' and next_group.type == 'dsDNA'):
                             self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
 
-                # 2. Create base-base bond
-                if forward_connection and forward_connection.is_dsDNA_connection():
-
-                    # Get the simulation particle ids
-                    current_particle_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
-                    next_particle_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
-
-                    # Add the phosphate bond to dictionary
-                    self.CG3B_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "b-b"
-
-                # 3. Create phosphate-base bond
+                # 2. Create phosphate-base bond
                 phosphate_id = current_nucleotide.CG3B_sim_particle_ids["phosphate"]
                 base_id      = current_nucleotide.CG3B_sim_particle_ids["base"]
 
@@ -1881,7 +1879,7 @@ class Origami:
                 forward_connection = current_nucleotide.forward_connection
 
                 # Create backbone:phosphate-base-base-phosphate dihedral
-                if forward_connection and forward_connection.is_dsDNA_connection():
+                if forward_connection:
 
                     # Get the simulation particle ids
                     current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
@@ -1891,10 +1889,16 @@ class Origami:
                     next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
 
                     # Add the phosphate bond to dictionary
-                    self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
-                                                             current_base_id,
-                                                             next_base_id,
-                                                             next_phosphate_id)] = "backbone-dihedral"
+                    if forward_connection.is_near_dsDNA_connection():
+                        self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
+                                                                 current_base_id,
+                                                                 next_base_id,
+                                                                 next_phosphate_id)] = "backbone-dihedral-near"
+                    elif forward_connection.is_far_dsDNA_connection():
+                        self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
+                                                                 current_base_id,
+                                                                 next_base_id,
+                                                                 next_phosphate_id)] = "backbone-dihedral-far"
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -1919,9 +1923,7 @@ class Origami:
                 # Get the reverse connection
                 reverse_connection = current_nucleotide.reverse_connection
 
-                if(forward_connection and reverse_connection and
-                   forward_connection.is_dsDNA_connection() and
-                   reverse_connection.is_dsDNA_connection()):
+                if forward_connection and reverse_connection:
 
                     # Get the simulation particle ids
                     previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
@@ -1929,45 +1931,54 @@ class Origami:
                     current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
                     next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
 
-                    # Add the base-base-base bond to dictionary
-                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
-                                                          current_base_id,
-                                                          next_base_id)] = "axis-angle"
-                    # Add base-base-phosphate bonds
-                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
-                                                          current_base_id,
-                                                          current_phosphate_id)] = "b-b-p-angle"
+                    if(forward_connection.is_near_dsDNA_connection() and reverse_connection.is_near_dsDNA_connection()):
 
-                    # Add base-base-phosphate bonds
-                    self.CG3B_simulation.harmonic_angles[(next_base_id,
-                                                          current_base_id,
-                                                          current_phosphate_id)] = "b-b-p-angle"
-                elif(forward_connection and reverse_connection and
-                     forward_connection.is_crossover() and
-                     reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
+                        # Add the base-base-base bond to dictionary
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              next_base_id)] = "axis-angle-near"
+                        # Add base-base-phosphate bonds
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              current_phosphate_id)] = "b-b-p-angle-near"
 
-                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
-                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
-                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                        # Add base-base-phosphate bonds
+                        self.CG3B_simulation.harmonic_angles[(next_base_id,
+                                                              current_base_id,
+                                                              current_phosphate_id)] = "b-b-p-angle-near"
 
-                    # Add the base-base-base bond to dictionary
-                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
-                                                          current_base_id,
-                                                          next_base_id)] = "b-b-cross-angle"
-                # Add b-b-soft-angle only if all three consecutive nucleotide groups are dsDNA
-                elif(forward_connection and reverse_connection and forward_connection.is_soft() and
-                     forward_connection.current_nucleotide.nucleotide_group.is_dsDNA() and
-                     forward_connection.next_nucleotide.nucleotide_group.is_dsDNA() and
-                     reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
+                    elif forward_connection.is_dsDNA_connection() and reverse_connection.is_dsDNA_connection():
+                        # Add the base-base-base bond to dictionary
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              next_base_id)] = "axis-angle-far"
+                        # Add base-base-phosphate bonds
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              current_phosphate_id)] = "b-b-p-angle-far"
 
-                    previous_base_id     = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
-                    current_base_id      = forward_connection.current_nucleotide.CG3B_sim_particle_ids["base"]
-                    next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                        # Add base-base-phosphate bonds
+                        self.CG3B_simulation.harmonic_angles[(next_base_id,
+                                                              current_base_id,
+                                                              current_phosphate_id)] = "b-b-p-angle-far"
 
-                    # Add the base-base-base bond to dictionary
-                    self.CG3B_simulation.harmonic_angles[(previous_base_id,
-                                                          current_base_id,
-                                                          next_base_id)] = "b-b-soft-angle"
+                    elif(forward_connection.is_crossover() and
+                         reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
+
+                        # Add the base-base-base bond to dictionary
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              next_base_id)] = "b-b-cross-angle"
+                    # Add b-b-soft-angle only if all three consecutive nucleotide groups are dsDNA
+                    elif(forward_connection.is_soft() and
+                         forward_connection.current_nucleotide.nucleotide_group.is_dsDNA() and
+                         forward_connection.next_nucleotide.nucleotide_group.is_dsDNA() and
+                         reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
+
+                        # Add the base-base-base bond to dictionary
+                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
+                                                              current_base_id,
+                                                              next_base_id)] = "b-b-soft-angle"
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -2213,7 +2224,8 @@ class Connection:
             # Partner nucleotides should have no connection or they would be connected to each other
             if((current_partner_nucleotide.prev_nucleotide is None and
                next_partner_nucleotide.next_nucleotide is None) or
-               current_partner_nucleotide.prev_nucleotide == next_partner_nucleotide):
+               (current_partner_nucleotide.prev_nucleotide == next_partner_nucleotide) or
+               (current_partner_nucleotide.reverse_connection.is_crossover())):
                 return True
             else:
                 return False
