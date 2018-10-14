@@ -2239,9 +2239,7 @@ class Connection:
             return False
 
     def is_dsDNA_connection(self):
-        if self.is_near_dsDNA_connection():
-            return True
-        elif self.is_far_dsDNA_connection():
+        if self.is_near_dsDNA_connection() or self.is_far_dsDNA_connection():
             return True
         else:
             return False
