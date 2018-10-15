@@ -1014,6 +1014,7 @@ class Origami:
                 current_nucleotide_group.forward_connections.append(forward_connection)
 
                 # Add the reverse connection to next nucleotide group
+                next_nucleotide_group.reverse_connections.append(reverse_connection)
                 next_nucleotide_group.connections.append(reverse_connection)
 
     def get_oligos(self):
@@ -2221,7 +2222,9 @@ class Connection:
             current_partner_nucleotide = self.current_nucleotide_group.nucleotides[-current_direction]
             next_partner_nucleotide    = self.next_nucleotide_group.nucleotides[-next_direction]
 
-            # Partner nucleotides should have no connection or they would be connected to each other
+            # 1. Partner nucleotides should have no connection or
+            # 2. They would be connected to each other or 
+            # 3. The connection coming to partner nucleotide is a crossover
             if((current_partner_nucleotide.prev_nucleotide is None and
                next_partner_nucleotide.next_nucleotide is None) or
                (current_partner_nucleotide.prev_nucleotide == next_partner_nucleotide) or
@@ -2323,6 +2326,7 @@ class NucleotideGroup:
         self.valid               = True
         self.connections         = []
         self.forward_connections = []
+        self.reverse_connections = []
 
         # Vh, idx values
         self.vh                  = -1
