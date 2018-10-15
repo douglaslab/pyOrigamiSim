@@ -1156,7 +1156,7 @@ class RigidBodySimulation(Simulation):
             misctools.color_print('Completed RB simulation. Moving to CG3B simulation')
 
     def minimize_protocol(self, box_scale=2.0, buffer_distance=10.0,
-                          num_steps=10, bond_tolerance=10.0,
+                          num_steps=10, bond_tolerance=3.0,
                           simulation_steps=1e5, final_steps=1e6):
         '''
         Folding inside sphere protocol
