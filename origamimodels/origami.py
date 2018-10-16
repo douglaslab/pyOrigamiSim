@@ -27,6 +27,7 @@ class Origami:
         # Rigid body variables
         self.rigid_bodies                  = []
         self.soft_bodies                   = []
+        self.soft_body_segments            = []
         self.num_rigid_bodies              = 0
 
         # Cadnano parameters
@@ -414,8 +415,9 @@ class Origami:
 
     def assign_ssDNA_cluster_groups(self):
         # Initialize lists and values
-        self.soft_bodies = []
-        self.num_soft_bodies = 0
+        self.soft_bodies        = []
+        self.soft_body_segments = []
+        self.num_soft_bodies    = 0
 
         # 1. Reset nucleotide groups visit label
         self.reset_nucleotide_groups()
@@ -524,6 +526,13 @@ class Origami:
                 rigid_body.assign_rigid_body_to_nucleotide_groups()
             else:
                 new_soft_bodies = [group.rigid_body for group in group_stack]
+
+                # Create new soft body segment
+                new_soft_body_segment = RigidBody()
+                new_soft_body_segment.nucleotide_groups = [group.rigid_body for group in group_stack]
+                self.soft_body_segments.append(new_soft_body_segment)
+
+                # Extend soft bodies
                 self.soft_bodies.extend(new_soft_bodies)
                 self.num_soft_bodies += len(new_soft_bodies)
 
@@ -1077,7 +1086,7 @@ class Origami:
             # Get scaffolds
             self.get_scaffolds()
 
-    def find_central_ssDNA_nucleotides(self, max_bodies=5):
+    def find_central_ssDNA_nucleotides(self, include_all=False, max_bodies=1):
         '''
         Determine center soft bodies for system expansion
         '''
@@ -1102,14 +1111,17 @@ class Origami:
                     # Add nucleotide to the list
                     temp_nucleotides.append(current_nucleotide)
 
+                    if include_all:
+                        self.central_ssDNA_nucleotides.append(current_nucleotide)
+
                     # Update current nucleotide
                     current_nucleotide = current_nucleotide.next_nucleotide
 
-            # Add the central ssDNA to the list
-            if len(temp_nucleotides) >= max_bodies:
-                # Get central ssDNA nucleotide
-                central_ssDNA = temp_nucleotides[int(len(temp_nucleotides)/2)]
-                self.central_ssDNA_nucleotides.append(central_ssDNA)
+                # Add the central ssDNA to the list
+                if not include_all and len(temp_nucleotides) >= max_bodies:
+                    # Get central ssDNA nucleotide
+                    central_ssDNA = temp_nucleotides[int(len(temp_nucleotides)/2)]
+                    self.central_ssDNA_nucleotides.append(central_ssDNA)
 
     def get_coordinates(self, vh, index):
         '''
@@ -2223,12 +2235,13 @@ class Connection:
             next_partner_nucleotide    = self.next_nucleotide_group.nucleotides[-next_direction]
 
             # 1. Partner nucleotides should have no connection or
-            # 2. They would be connected to each other or 
+            # 2. They would be connected to each other or
             # 3. The connection coming to partner nucleotide is a crossover
             if((current_partner_nucleotide.prev_nucleotide is None and
                next_partner_nucleotide.next_nucleotide is None) or
                (current_partner_nucleotide.prev_nucleotide == next_partner_nucleotide) or
-               (current_partner_nucleotide.reverse_connection.is_crossover())):
+               (current_partner_nucleotide and current_partner_nucleotide.reverse_connection and
+               current_partner_nucleotide.reverse_connection.is_crossover())):
                 return True
             else:
                 return False

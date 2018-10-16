@@ -23,7 +23,7 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",                 default=20)
     parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
@@ -42,7 +42,7 @@ def main():
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
     parser.add_argument("-rbcutoff", "--rbcutoff", type=float,
-                        help="RB interbody distance cutoff value to end the multistep iteration", default=3.0)
+                        help="RB interbody distance cutoff value to end the multistep iteration", default=10.0)
     parser.add_argument("-rbnitr", "--rbnitr", type=int,
                         help="Number of iterations for the RB multistep protocol", default=10)
     parser.add_argument("-rbnsteps", "--rbnsteps", type=int,
@@ -155,7 +155,7 @@ def main():
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
     new_origami.count_skips_inserts()
-    new_origami.find_central_ssDNA_nucleotides()
+    new_origami.find_central_ssDNA_nucleotides(include_all=False)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 
@@ -215,6 +215,7 @@ def main():
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
     RB_simulation.set_backup_gsd(RB_backup_filename)
+    RB_simulation.assign_soft_bodies()
     RB_simulation.estimate_spherical_proj_params()
 
     # Read simulation parameters
@@ -259,6 +260,7 @@ def main():
             # Write vmd init file
             RB_simulation.start_vmd()
 
+        RB_simulation.expand_simulation(10.0)
         # Apply folding protocol
         if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'single':
             None

@@ -54,6 +54,10 @@ class Simulation:
         self.rigid_bodies             = []
         self.num_particles            = 0
 
+        # Soft bodies from Origami structure
+        self.soft_bodies              = []
+        self.num_soft_bodies          = 0
+
         # Box dimensions
         self.Lx                       = 0
         self.Ly                       = 0
@@ -86,7 +90,7 @@ class Simulation:
         # Temperature for langevin dynamics
         self.kT_langevin             = 1.0
 
-    def set_temperature(self,kT=1.0):
+    def set_temperature(self, kT=1.0):
 
         '''
         Set kT for final langevin dynamics simulations
@@ -1004,25 +1008,39 @@ class RigidBodySimulation(Simulation):
 
         # Add sphere wall
         self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+        self.set_wall_potential(epsilon=1.0, sigma=3.0)
 
         # Step1. Start the RB simulation : Expand the system
-        self.set_harmonic_bonds(soft_spring_constant=100.0)
-        self.set_dummy_bonds(spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_special_harmonic_bonds(spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_wall_potential(epsilon=1.0, sigma=3.0)
+        self.set_harmonic_bonds(soft_spring_constant=1.0)
+
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
+
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
-        self.set_special_harmonic_bonds(spring_constant=0.0, r0_constant=0.0)
-        self.set_special_pair_bonds(sigma=sphere_nn_distance, epsilon=0.1)
+        self.update_harmonic_bonds(soft_spring_constant=100.0)
+
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0.0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0.0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
+
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0,   r0_constant=0)
+
+        self.set_special_pair_bonds(sigma=0, epsilon=0)
+        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
-        self.update_special_pair_bonds(sigma=1.5*sphere_nn_distance, epsilon=100)
+        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
@@ -1187,7 +1205,7 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
 
         # Then perform minimize
-        self.minimize(time_step=0.00001, nve_steps=simulation_steps)
+        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
@@ -1198,17 +1216,17 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
 
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0,   r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=100.0, r0_constant=sphere_maximum_radius)
 
         self.set_special_pair_bonds(sigma=0, epsilon=0)
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
 
-        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
         misctools.color_print('STEP 3: MAKE SPHERE RIGID')
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
-        self.minimize(time_step=0.001, nve_steps=simulation_steps)
+        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
 
         # Set the radius and nn-distance lists for iterative protocol
         self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
@@ -1235,7 +1253,7 @@ class RigidBodySimulation(Simulation):
             self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=optim_radius)
             self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=optim_nn_distance, epsilon=100.0)
 
-            self.minimize(time_step=0.001, nve_steps=simulation_steps)
+            self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
 
             # Update the sphere wall
             self.set_sphere_wall(radius=1.2*optim_radius)
@@ -1326,15 +1344,18 @@ class RigidBodySimulation(Simulation):
         Estimate spherical projection parameters for rigid body simulation
         '''
 
+        # Number of points to place on the sphare
+        num_sphere_points = len(self.rigid_bodies)
+
         # Get the maximum sides for the rigid bodies
         max_rigid_body_dimensions = max([rigid_body.Lmax for rigid_body in self.origami.rigid_bodies])
 
         # Determine maximum radius and maximum vertices
         maximum_radius, maximum_vertices = (mathtools.overestimate_sphere_radius(
-                                            len(self.rigid_bodies), max_rigid_body_dimensions))
+                                            num_sphere_points, max_rigid_body_dimensions))
 
         # Determine nn-distance for the fiven sphere radius
-        nn_distance = mathtools.nn_dist_on_sphere(maximum_radius, len(self.rigid_bodies))
+        nn_distance = mathtools.nn_dist_on_sphere(maximum_radius, num_sphere_points)
 
         # Assign the values to class parameters
         self.sphere_maximum_radius = maximum_radius
@@ -1415,6 +1436,12 @@ class RigidBodySimulation(Simulation):
 
         # Read the snapshot
         self.system = init.read_snapshot(self.snapshot)
+
+    def assign_soft_bodies(self):
+        '''
+        Assign the soft bodies from origami design
+        '''
+        self.soft_bodies = self.origami.central_ssDNA_nucleotides
 
     def create_rigid_bodies(self):
 
