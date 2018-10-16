@@ -787,7 +787,7 @@ class RigidBodySimulation(Simulation):
                            'dummy-ss': {'k': 100, 'r0': 50},
 
                            'lj-b-b': {'k': 1.0, 'r0': 1.0},
-                           'lj-p-p': {'k': 1.0, 'r0': 1.0},
+                           'lj-p-p': {'k': 1.0, 'r0': 1.4},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
     def make_init_vmd(self, init_vmd_file, imd_port):
@@ -1196,6 +1196,7 @@ class RigidBodySimulation(Simulation):
         # Step1. Start the RB simulation : Expand the system
         misctools.color_print('STEP 1: RB QUICK EXPANSION')
         self.set_harmonic_bonds(soft_spring_constant=1.0)
+        self.set_special_pair_bonds(sigma=0, epsilon=0)
 
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
         self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
@@ -1205,7 +1206,7 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
 
         # Then perform minimize
-        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
+        self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
@@ -1218,15 +1219,17 @@ class RigidBodySimulation(Simulation):
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
         self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=100.0, r0_constant=sphere_maximum_radius)
 
-        self.set_special_pair_bonds(sigma=0, epsilon=0)
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
 
-        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
+        self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
         misctools.color_print('STEP 3: MAKE SPHERE RIGID')
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
-        self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
+        self.update_special_pair_bonds(pair_name='rb-ss-pair', sigma=0, epsilon=0)
+        self.update_special_pair_bonds(pair_name='rb-ss-pair', sigma=0, epsilon=0)
+
+        self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
         # Set the radius and nn-distance lists for iterative protocol
         self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
@@ -1253,7 +1256,7 @@ class RigidBodySimulation(Simulation):
             self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=optim_radius)
             self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=optim_nn_distance, epsilon=100.0)
 
-            self.minimize(time_step=0.0000001, nve_steps=simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
             # Update the sphere wall
             self.set_sphere_wall(radius=1.2*optim_radius)
@@ -1269,6 +1272,7 @@ class RigidBodySimulation(Simulation):
 
         # Turn off dummy bonds
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
 
         # Center particles
         self.center_particles()
@@ -1302,10 +1306,6 @@ class RigidBodySimulation(Simulation):
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
             self.update_gauss_potentials(sigma=10, epsilon=100.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (1000.0))
-            self.update_gauss_potentials(sigma=10, epsilon=1000.0)
             self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
             self.disable_gauss_potentials()
@@ -1995,7 +1995,6 @@ class CG3BodySimulation(Simulation):
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
-        self.disable_harmonic_dihedrals()
         self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
 
         # Write PDB output

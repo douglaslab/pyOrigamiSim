@@ -144,6 +144,7 @@ def main():
 
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
+    new_origami.count_skips_inserts()
     new_origami.incorporate_skips()
     new_origami.incorporate_inserts()
     new_origami.create_connections()
@@ -152,9 +153,9 @@ def main():
     new_origami.assign_ssDNA_cluster_groups()
     new_origami.shift_nucleotides()
     new_origami.center_origami()
+    new_origami.expand_bodies(2.0)
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
-    new_origami.count_skips_inserts()
     new_origami.find_central_ssDNA_nucleotides(include_all=False)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
@@ -260,7 +261,7 @@ def main():
             # Write vmd init file
             RB_simulation.start_vmd()
 
-        RB_simulation.expand_simulation(10.0)
+        RB_simulation.expand_simulation(1.0)
         # Apply folding protocol
         if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'single':
             None
@@ -296,6 +297,9 @@ def main():
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
     new_origami.center_origami()
+
+    # Shift the rigid bodies to create some space between parts
+    new_origami.expand_bodies(scale=1.1)
     new_origami.determine_box_dimensions()
 
     # Export final PDB

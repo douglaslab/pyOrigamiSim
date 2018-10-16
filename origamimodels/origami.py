@@ -82,6 +82,28 @@ class Origami:
         self.CG3B_PDB                     = None
         self.FULL_PDB                     = None
 
+    def expand_bodies(self, scale=1.0):
+        '''
+        Expand rigid body and soft segment centers
+        '''
+        # 1. Center the origami
+        self.center_origami()
+
+        # 2. Initialize the rigid bodies
+        for rigid_body in self.rigid_bodies+self.soft_body_segments:
+            rigid_body.determine_center_mass()
+
+        # 3. Shift the rigid body centers
+        for rigid_body in self.rigid_bodies+self.soft_body_segments:
+            # Shift in center of mass
+            cmass_shift = (scale-1.0)*rigid_body.center_mass
+
+            for nucleotide_group in rigid_body.nucleotide_groups:
+                for direction in [-1, +1]:
+                    if nucleotide_group.nucleotides[direction]:
+                        nucleotide_group.nucleotides[direction].coordinates["base"] += cmass_shift
+                        nucleotide_group.nucleotides[direction].coordinates["phosphate"] += cmass_shift
+
     def expand_lattice(self, scale=1.0):
         '''
         Expand the lattice by scaling the virtual helix centers
@@ -529,7 +551,7 @@ class Origami:
 
                 # Create new soft body segment
                 new_soft_body_segment = RigidBody()
-                new_soft_body_segment.nucleotide_groups = [group.rigid_body for group in group_stack]
+                new_soft_body_segment.nucleotide_groups = [group.rigid_body.nucleotide_groups[0] for group in group_stack]
                 self.soft_body_segments.append(new_soft_body_segment)
 
                 # Extend soft bodies
@@ -566,6 +588,7 @@ class Origami:
                 # Skip
                 if current_nucleotide.insert == -1:
                     self.num_skips[group_type] += 1
+
                 else:
                     self.num_inserts[group_type] += current_nucleotide.insert
 
@@ -2512,6 +2535,23 @@ class RigidBody:
         self.Ly                    = None
         self.Lz                    = None
         self.Lmax                  = None
+
+    def determine_center_mass(self):
+        self.coordinates = []
+
+        for nucleotide_group in self.nucleotide_groups:
+            # Initialize nucleotide group
+            nucleotide_group.initialize()
+
+            # Add coordinates and velocities
+            for i in range(len(nucleotide_group.coordinates)):
+                self.coordinates.append(nucleotide_group.coordinates[i])
+
+        # Coordinates
+        self.coordinates    = np.array(self.coordinates)
+
+        # Calculate center of mass
+        self.center_mass     = mathtools.center_mass(self.coordinates)
 
     def sort_nucleotide_groups(self):
         '''
