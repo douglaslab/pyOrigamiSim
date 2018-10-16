@@ -37,7 +37,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='minimize',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -156,7 +156,7 @@ def main():
     new_origami.expand_bodies(2.0)
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
-    new_origami.find_central_ssDNA_nucleotides(include_all=False)
+    new_origami.find_central_ssDNA_nucleotides(include_all=False, max_bodies=1)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 
@@ -263,7 +263,7 @@ def main():
 
         RB_simulation.expand_simulation(1.0)
         # Apply folding protocol
-        if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'single':
+        if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'skip':
             None
         elif args_dict['rb'] == 'multi':
             RB_simulation.get_particle_density()
