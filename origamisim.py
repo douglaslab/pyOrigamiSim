@@ -37,7 +37,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize', 'skip'], default='minimize',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -205,6 +205,9 @@ def main():
     new_origami.prepare_RB_dummy_bonds()
     new_origami.prepare_RB_special_bonds()
     new_origami.prepare_CG3B_PDB_particles()
+
+    # Check the topology of the interbody bonds
+    new_origami.check_interbody_connections()
 
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation

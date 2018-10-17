@@ -34,6 +34,7 @@ class Origami:
         self.part                          = None
         self.oligos                        = None
         self.strands                       = None
+        self.interbody_connections         = []
 
         # Geometrical parameters
         self.rise_per_bp                   =  1.00
@@ -1076,6 +1077,22 @@ class Origami:
             if int(isForward) + vh % 2 == 1:
                 self.scaffolds.append(oligo)
 
+    def check_interbody_connections(self):
+        '''
+        Check if there is any topological bottleneck with the interbody connections
+        '''
+        for connection in self.interbody_connections:
+            # Get the phosphate coordinates for interbody connection
+            phosphate1 = connection.current_nucleotide.coordinates["phosphate"]
+            phosphate2 = connection.next_nucleotide.coordinates["phosphate"]
+
+            # Get bond vector
+            vec_phosphate = phosphate2-phosphate1
+
+            for rigid_body in self.rigid_bodies:
+                print(rigid_body.coordinates - vec_phosphate)
+
+
     def circularize_scaffolds(self):
         '''
         Circularize scaffolds
@@ -1530,6 +1547,7 @@ class Origami:
         '''
         # Initialize harmonic bonds list
         self.RB_simulation.harmonic_bonds  = {}
+        self.interbody_connections         = []
 
         # 1. Prepare the phosphate-phosphate backbone bonds
         for previous_nucleotide in self.null_nucleotides_list:
@@ -1553,6 +1571,7 @@ class Origami:
                     # If the soft bond connects different rigid bodies, set the bond as interbody
                     if not current_rigid_body == next_rigid_body:
                         self.RB_simulation.harmonic_bonds[(current_particle_id, next_particle_id)] = "interbody"
+                        self.interbody_connections.append(forward_connection)
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -2535,6 +2554,11 @@ class RigidBody:
         self.Ly                    = None
         self.Lz                    = None
         self.Lmax                  = None
+
+    def check_bond_topology(self, start_point, end_point):
+        '''
+        Check if a bond goes through the rigid body
+        '''
 
     def determine_center_mass(self):
         self.coordinates = []

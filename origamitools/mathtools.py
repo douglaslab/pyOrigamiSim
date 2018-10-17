@@ -45,6 +45,30 @@ def gaussian_dihedral(theta, kappa, theta0, sigma=75.0):
     return (V, F)
 
 
+def unit_vector(vec):
+    '''
+    Calculate unit vector
+    '''
+    return vec/vector_length(vec)
+
+
+def normal_to_vec(points, vec_start_point, vec_end_point):
+    '''
+    Get the normal to a vector along a point
+    '''
+    vec = vec_end_point - vec_start_point
+    vec_unit = unit_vector(vec)
+
+    # Get the point vectors
+    point_vecs = points - vec_start_point
+    proj_dists = point_vecs.dot(vec_unit)
+
+    # Get the normals
+    normals = point_vecs - proj_dists*vec_unit - vec_start_point
+
+    return normals
+
+
 def nn_dist_on_sphere(radius, num_points):
     '''
     Average nearest neighbor distance over a sphere
