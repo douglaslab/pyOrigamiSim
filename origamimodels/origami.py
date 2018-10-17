@@ -1077,21 +1077,33 @@ class Origami:
             if int(isForward) + vh % 2 == 1:
                 self.scaffolds.append(oligo)
 
-    def check_interbody_connections(self):
+    def check_interbody_connections(self, cutoff_dist=2.0):
         '''
         Check if there is any topological bottleneck with the interbody connections
         '''
         for connection in self.interbody_connections:
             # Get the phosphate coordinates for interbody connection
-            phosphate1 = connection.current_nucleotide.coordinates["phosphate"]
-            phosphate2 = connection.next_nucleotide.coordinates["phosphate"]
+            base1 = connection.current_nucleotide.coordinates["base"]
+            base2 = connection.next_nucleotide.coordinates["base"]
 
-            # Get bond vector
-            vec_phosphate = phosphate2-phosphate1
-
+            # Check only the far contacts
+            if connection.is_near_contact():
+                continue
+            
+            # Get connection length
+            connection_length = mathtools.vector_length(base2-base1)
+            
             for rigid_body in self.rigid_bodies:
-                print(rigid_body.coordinates - vec_phosphate)
-
+                norm_dist, proj_dist = mathtools.dist_to_vec(rigid_body.coordinates, base1, base2)
+                valid = (norm_dist <= cutoff_dist) & (proj_dist >= 0) & (proj_dist <= 1.0)
+                
+                # Number of intersected particles
+                num_intersected = np.sum(valid) 
+                print(connection.current_nucleotide.vh,
+                      connection.current_nucleotide.idx,
+                      connection.next_nucleotide.vh,
+                      connection.next_nucleotide.idx,
+                      num_intersected, rigid_body.center_mass)
 
     def circularize_scaffolds(self):
         '''
@@ -2262,6 +2274,19 @@ class Connection:
 
         self.type                     = None
         self.crossover_distance       = 1.5
+
+    def is_near_contact(self):
+        if(self.current_nucleotide.vh == self.next_nucleotide.vh and
+           np.abs(self.current_nucleotide.idx-self.next_nucleotide.idx) == 1):
+            return True
+        else:
+            return False
+
+    def is_distant_contact(self):
+        '''
+        Is it a distant or nearest neighbor contact
+        '''
+        return not self.is_near_contact()
 
     def is_far_dsDNA_connection(self):
         if(self.is_soft() and

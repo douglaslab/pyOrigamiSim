@@ -52,21 +52,24 @@ def unit_vector(vec):
     return vec/vector_length(vec)
 
 
-def normal_to_vec(points, vec_start_point, vec_end_point):
+def dist_to_vec(points, vec_start_point, vec_end_point):
     '''
-    Get the normal to a vector along a point
+    Get the distance to a vector along a point
     '''
     vec = vec_end_point - vec_start_point
-    vec_unit = unit_vector(vec)
+    vec_length = vector_length(vec) 
+    vec_unit   = unit_vector(vec)
 
     # Get the point vectors
-    point_vecs = points - vec_start_point
-    proj_dists = point_vecs.dot(vec_unit)
+    point_vecs   = points - vec_start_point
+    point_dists2 = np.sum(point_vecs**2,axis=1)
+    proj_dists   = point_vecs.dot(vec_unit)
+    normal_dists = np.sqrt(point_dists2 - proj_dists**2) 
 
-    # Get the normals
-    normals = point_vecs - proj_dists*vec_unit - vec_start_point
+    # Normalized projected distances
+    proj_dists_normalized = proj_dists/vec_length
 
-    return normals
+    return normal_dists, proj_dists_normalized
 
 
 def nn_dist_on_sphere(radius, num_points):
