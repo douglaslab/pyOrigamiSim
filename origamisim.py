@@ -23,7 +23,7 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",                 default=20)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",                 default=100)
     parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
@@ -37,7 +37,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'skip'], default='minimize',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -174,6 +174,7 @@ def main():
     RB_init_xml          = new_origami.output_directory+'/'+root+'_RB_init.xml'
     RB_init_vmd          = new_origami.output_directory+'/'+root+'_RB_vmd.init'
     RB_init_pdb          = new_origami.output_directory+'/'+root+'_RB_init.pdb'
+    RB_init_gsd          = new_origami.output_directory+'/'+root+'_RB_init.gsd'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
     RB_backup_filename   = new_origami.output_directory+'/'+root+'_RB_backup.gsd'
@@ -207,7 +208,7 @@ def main():
     new_origami.prepare_CG3B_PDB_particles()
 
     # Check the topology of the interbody bonds
-    new_origami.check_interbody_connections()
+    # new_origami.check_interbody_connections()
 
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
@@ -265,11 +266,19 @@ def main():
             RB_simulation.start_vmd()
 
         RB_simulation.expand_simulation(1.0)
+
+        # Make init gsd file
+        RB_simulation.make_init_gsd(RB_init_gsd)
+
         # Apply folding protocol
         if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'skip':
             None
+        elif args_dict['rb'] == 'single':
+            RB_simulation.single_step_protocol(box_scale=args_dict['rbljscale'],
+                                               buffer_distance=args_dict['rbljbuffer'],
+                                               simulation_steps=args_dict['rbnsteps'],
+                                               final_steps=args_dict['rbfsteps'])
         elif args_dict['rb'] == 'multi':
-            RB_simulation.get_particle_density()
             RB_simulation.multi_body_protocol(box_scale=args_dict['rbljscale'],
                                               buffer_distance=args_dict['rbljbuffer'],
                                               num_steps=args_dict['rbnitr'],

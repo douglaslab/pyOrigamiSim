@@ -425,6 +425,19 @@ class Simulation:
         '''
         self.wall_force_gauss.disable()
 
+    def set_distance_constraints(self):
+        '''
+        Create distance constraint potential
+        '''
+        self.distance_constraints = md.constrain.distance()
+        self.distance_constraints.set_params(rel_tol=0.0001)
+
+    def enable_distance_constraints(self):
+        self.distance_constraints.enable()
+
+    def disable_distance_constraints(self):
+        self.distance_constraints.disable()
+
     def read_distances(self):
         '''
         Read distances for the bonds
@@ -900,90 +913,79 @@ class RigidBodySimulation(Simulation):
         # Update the all simulation parameters
         self.params_to_harmonic_bonds()
 
-    def single_body_protocol(self, box_scale=2.0, buffer_distance=10.0, simulation_steps=1e6):
+    def single_step_protocol(self, box_scale=2.0, buffer_distance=10.0,
+                             simulation_steps=1e5, final_steps=1e6):
         '''
         Simple single body protocol
         '''
+
+        misctools.color_print('RB SINGLE-BODY PROTOCOL')
+
+        self.set_harmonic_bonds(soft_spring_constant=100.0)
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
+
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0, r0_constant=0)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0, r0_constant=0)
+
         # Center particles
         self.center_particles()
 
-        # Update box dimensions
+        # Change box dimensions
         self.determine_dimensions()
 
         # Get max dimension
         max_dimension = self.get_max_dimension()
 
-        # Set cube box
         self.set_cube_box(box_scale*max_dimension+buffer_distance)
 
-        # Create wall group
-        self.create_wall_group()
-
-        # Add cube wall
-        self.add_cube_wall(box_scale*max_dimension)
-
-        # Set harmonic bonds
-        self.set_harmonic_bonds(rigid_spring_constant=1000.0)
-        self.set_special_harmonic_bonds(spring_constant=0.0)
-        self.set_dummy_bonds(spring_constant=0.0)
-
-        misctools.color_print('RB SINGLE-BODY PROTOCOL')
-        # Exception handling
+        # Set error handling for CUDA memory and particle escaping box
         try:
-            # 1, Set gaussian potentials
-            self.set_gauss_potentials(epsilon=1000)
+            # 1. Set gaussian potentials
+            misctools.color_print('RB GAUSS POTENTIALS ON')
 
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
+            misctools.color_print('GAUSS EPSILON: %.1f' % (0.1))
+            self.set_gauss_potentials(sigma=1, epsilon=0.1)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
+            misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
+            self.update_gauss_potentials(sigma=1, epsilon=1.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
-            # 2. Turn on lj potentials at 1% strength
+            misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
+            self.update_gauss_potentials(sigma=1, epsilon=10.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
+            misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
+            self.update_gauss_potentials(sigma=1, epsilon=100.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
             self.disable_gauss_potentials()
+
+            # 2. Turn lj potentials on
+            misctools.color_print('RB LJ POTENTIALS ON')
+
             self.set_lj_potentials()
-            self.update_lj_potentials(epsilon=0.01)
 
-            self.set_nvt_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
-
-            # 3. Set lj potentials at 10% strength
-            self.update_lj_potentials(epsilon=0.1)
-
-            self.set_nvt_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
-
-            # 4. Increase strength of lj potentials and update all the potential parameters
+            misctools.color_print('LJ EPSILON: %.1f' % (1.0))
             self.update_lj_potentials(epsilon=1.0)
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            self.set_nvt_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
-
-            # 5. Perform a quick run with the right settings for the potentials
-            self.params_to_harmonic_bonds()
+            misctools.color_print('ALL POTENTIALS ON')
+            # 3. Update potential parameters from dictionary
             self.params_to_lj_potentials()
+            self.params_to_harmonic_bonds()
 
-            self.set_nvt_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
+            # Finally go for a longer run
+            misctools.color_print('RB FINAL LONG STEP')
 
-            # 6. Update simulation step size and run the simulation for longer time
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
+            # 5. Do a final run
             self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+            self.folding_protocol_run_upto(langevin_steps=final_steps)
+
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
@@ -1007,23 +1009,25 @@ class RigidBodySimulation(Simulation):
         sphere_nn_distance    = self.get_sphere_nn_distance()
 
         # Add sphere wall
-        self.add_sphere_wall(radius=1.2*sphere_maximum_radius)
+        self.add_sphere_wall(radius=1.1*sphere_maximum_radius)
         self.set_wall_potential(epsilon=1.0, sigma=3.0)
 
         # Step1. Start the RB simulation : Expand the system
+        misctools.color_print('STEP 1: RB QUICK EXPANSION')
         self.set_harmonic_bonds(soft_spring_constant=1.0)
 
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
         self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
 
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
+        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
         self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
+        misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
         self.update_harmonic_bonds(soft_spring_constant=100.0)
 
         self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0.0, r0_constant=0)
@@ -1031,7 +1035,7 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
 
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0,   r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=100.0, r0_constant=sphere_maximum_radius)
 
         self.set_special_pair_bonds(sigma=0, epsilon=0)
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
@@ -1040,6 +1044,7 @@ class RigidBodySimulation(Simulation):
         self.folding_protocol_run_upto(nvt_steps=1e5)
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
+        misctools.color_print('STEP 3: MAKE SPHERE RIGID')
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
 
         self.set_nvt_simulation_settings(time_step=0.0001)
@@ -1082,7 +1087,7 @@ class RigidBodySimulation(Simulation):
             self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
             # Update the sphere wall
-            self.set_sphere_wall(radius=1.2*optim_radius)
+            self.set_sphere_wall(radius=1.1*optim_radius)
 
         # Delete sphere wall
         self.delete_sphere_wall()
@@ -1114,7 +1119,27 @@ class RigidBodySimulation(Simulation):
         try:
             # 1. Set gaussian potentials
             misctools.color_print('RB GAUSS POTENTIALS ON')
-            self.set_gauss_potentials(epsilon=1000.0)
+
+            misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
+            self.set_gauss_potentials(sigma=1, epsilon=1.0)
+
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+
+            misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
+            self.update_gauss_potentials(sigma=1, epsilon=10.0)
+
+            self.set_nvt_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(nvt_steps=1e5)
+
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+
+            misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
+            self.update_gauss_potentials(sigma=1, epsilon=100.0)
 
             self.set_nvt_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(nvt_steps=1e5)
@@ -1126,44 +1151,29 @@ class RigidBodySimulation(Simulation):
 
             # 2. Turn lj potentials on
             misctools.color_print('RB LJ POTENTIALS ON')
-
             self.set_lj_potentials()
 
-            # Keep the LJ 1% as strong for start
-            self.update_lj_potentials(epsilon=0.01)
+            misctools.color_print('LJ EPSILON: %.1f' % (1.0))
+            self.update_lj_potentials(epsilon=1.00)
 
-            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.set_nvt_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
-
-            # 3. Keep the LJ 10% as strong for start
-            self.update_lj_potentials(epsilon=0.1)
-
-            self.set_nvt_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
             # 4. Update potential parameters from dictionary
             self.params_to_lj_potentials()
             self.params_to_harmonic_bonds()
 
-            self.set_nvt_simulation_settings(time_step=0.00001)
+            self.set_nvt_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            self.set_langevin_simulation_settings(time_step=0.00001)
-            self.folding_protocol_run_upto(langevin_steps=1e5)
-
-            # 5. Do a final run
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=simulation_steps)
+            self.set_langevin_simulation_settings(time_step=0.0001)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
             # Finally go for a longer run
             misctools.color_print('RB FINAL LONG STEP')
-
             self.set_langevin_simulation_settings(time_step=0.0001)
             self.folding_protocol_run_upto(langevin_steps=final_steps)
 
@@ -1189,6 +1199,9 @@ class RigidBodySimulation(Simulation):
         sphere_maximum_radius = self.get_sphere_maximum_radius()
         sphere_nn_distance    = self.get_sphere_nn_distance()
 
+        misctools.color_print('STEP 1: SPHERE RADIUS %.1f' % (sphere_maximum_radius))
+        misctools.color_print('STEP 1: SPHERE NN-DISTANCE %.1f' % (sphere_nn_distance))
+
         # Add sphere wall
         self.add_sphere_wall(radius=1.1*sphere_maximum_radius)
         self.set_wall_potential(epsilon=1.0, sigma=3.0)
@@ -1198,9 +1211,10 @@ class RigidBodySimulation(Simulation):
         self.set_harmonic_bonds(soft_spring_constant=1.0)
         self.set_special_pair_bonds(sigma=0, epsilon=0)
 
-        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0, r0_constant=0)
+        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0, r0_constant=0)
 
+        misctools.color_print('STEP 1: SPECIAL HARMONIC - K:100')
         self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
@@ -1522,6 +1536,16 @@ class RigidBodySimulation(Simulation):
                                           r0=self.sim_params['interbody']['r0'])
         self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
                                           r0=self.sim_params['p-b']['r0'])
+
+    def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
+        '''
+        Update single harmonic bond
+        '''
+        if spring_constant is not None:
+            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+
+        if spring_distance is not None:
+            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
