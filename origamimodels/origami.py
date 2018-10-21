@@ -1089,14 +1089,14 @@ class Origami:
             # Check only the far contacts
             if connection.is_near_contact():
                 continue
-            
+
             # Get connection length
             connection_length = mathtools.vector_length(base2-base1)
-            
+
             for rigid_body in self.rigid_bodies:
                 norm_dist, proj_dist = mathtools.dist_to_vec(rigid_body.coordinates, base1, base2)
                 valid = (norm_dist <= cutoff_dist) & (proj_dist >= 0) & (proj_dist <= 1.0)
-                
+
                 # Number of intersected particles
                 num_intersected = np.sum(valid) 
                 print(connection.current_nucleotide.vh,
@@ -2304,7 +2304,9 @@ class Connection:
             # 1. Partner nucleotides should have no connection or
             # 2. They would be connected to each other or
             # 3. The connection coming to partner nucleotide is a crossover
-            if((current_partner_nucleotide.prev_nucleotide is None and
+
+            if((current_partner_nucleotide.prev_nucleotide and
+                current_partner_nucleotide.prev_nucleotide.prev_nucleotide is None and
                next_partner_nucleotide.next_nucleotide is None) or
                (current_partner_nucleotide.prev_nucleotide == next_partner_nucleotide) or
                (current_partner_nucleotide and current_partner_nucleotide.reverse_connection and
