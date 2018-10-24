@@ -2019,7 +2019,7 @@ class CG3BodySimulation(Simulation):
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
-        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=0.1*dt)
 
         # Write PDB output
         self.update_export_PDB()
