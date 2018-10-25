@@ -799,8 +799,8 @@ class RigidBodySimulation(Simulation):
                            'dummy-rb': {'k': 100, 'r0': 50},
                            'dummy-ss': {'k': 100, 'r0': 50},
 
-                           'lj-b-b': {'k': 1.0, 'r0': 1.0},
-                           'lj-p-p': {'k': 1.0, 'r0': 1.4},
+                           'lj-b-b': {'k': 1.0, 'r0': 0.0},
+                           'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
     def make_init_vmd(self, init_vmd_file, imd_port):
