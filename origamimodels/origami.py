@@ -155,11 +155,11 @@ class Origami:
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
 
-    def set_circularize(self, circularize=False):
+    def set_circularize(self, circular=True):
         '''
         Set circularize scaffold
         '''
-        self.circularize = circularize
+        self.circularize = circular
 
     def set_output_directory(self, input_filename, output_directory=None):
         '''

@@ -66,8 +66,8 @@ def main():
     parser.add_argument("-cgtemp", "--cgtemp", type=float, help="CG3B final langevin dynamics temperature in kT",
                         default=1.0)
 
-    parser.add_argument("-circularize",   "--circularize",  action='store_true',
-                        help="Circularize scaffolds prior to simulation")
+    parser.add_argument("-noncircular",   "--noncircular",  action='store_true',
+                        help="Treat scaffold as non-circular")
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
     parser.add_argument("-config",   "--config", type=str,   help="YAML format config file", default='')
@@ -100,7 +100,7 @@ def main():
                  'cgparams':   args.cgparams,
                  'cgtemp':     args.cgtemp,
                  'restartcg':  args.restartcg,
-                 'circularize': args.circularize,
+                 'noncircular': args.noncircular,
                  'rbport':      args.rbport,
                  'cgport':      args.cgport
                  }
@@ -135,11 +135,11 @@ def main():
 
     new_origami.set_output_directory(args_dict['input'], args_dict['output'])
     new_origami.get_oligos()
-    new_origami.set_circularize(args_dict['circularize'])
+    new_origami.set_circularize(not args_dict['noncircular'])
     new_origami.get_scaffolds()
 
-    # Circularize scaffolds if the circulazation is turned on
-    if args_dict['circularize']:
+    # Circularize scaffolds if the scaffold is circular
+    if not args_dict['noncircular']:
         new_origami.circularize_scaffolds()
 
     new_origami.read_oligos()
