@@ -270,6 +270,9 @@ def main():
         # Make init gsd file
         RB_simulation.make_init_gsd(RB_init_gsd)
 
+        # Take snapshot of the system
+        RB_simulation.take_snapshot()
+
         # Apply folding protocol
         if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'skip':
             None
@@ -374,6 +377,9 @@ def main():
 
     # Set logger
     CG3B_simulation.set_logger(CG3B_log_filename)
+
+    # Take a snapshot
+    CG3B_simulation.take_snapshot()
 
     # Set IMD
     if args_dict['vmd']:

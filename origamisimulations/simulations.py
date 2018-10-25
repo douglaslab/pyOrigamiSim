@@ -50,6 +50,8 @@ class Simulation:
         self.previous_snapshot        = None
         self.final_snapshot           = None
 
+        self.rmsd                     = mathtools.INFINITY
+
         # Rigid bodies from Origami structure
         self.rigid_body_types         = []
         self.num_rigid_bodies         = 0
@@ -608,6 +610,29 @@ class Simulation:
         # Take the new snapshot
         self.final_snapshot = self.system.take_snapshot()
 
+    def calculate_rmsd(self, tolerance=0.1):
+        '''
+        Calculate rmsd between the previous and final(current) snapshots
+        '''
+        if self.final_snapshot and self.previous_snapshot:
+            diff_coor = self.final_snapshot.particles.position - self.previous_snapshot.particles.position
+
+            # Distance square
+            root_diff2_dist = np.sqrt(np.sum(diff_coor**2, axis=1))
+
+            # Pick only the significant difference
+            significant = np.argwhere(root_diff2_dist >= tolerance)
+
+            # Measure RMSD
+            if len(significant) == 0:
+                self.rmsd = 0
+            else:
+                self.rmsd = np.mean(root_diff2_dist[significant])
+
+            return self.rmsd
+        else:
+            return mathtools.INFINITY
+
     def create_harmonic_bonds(self):
         '''
         Create interbody bonds
@@ -861,7 +886,7 @@ class RigidBodySimulation(Simulation):
             misctools.color_print('Hoomd is built against CUDA version 9.x.' +
                                   ' In order not to see this error, compile hoomd againds CUDA version 8.0')
 
-    def minimize(self, time_step=0.001, nve_steps=1e6):
+    def minimize(self, time_step=0.001, nve_steps=1e6, rmsd_tol=1.0):
         '''
         Minimization routine
         '''
@@ -877,11 +902,23 @@ class RigidBodySimulation(Simulation):
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged():
+                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
                     misctools.color_print('RB STEP: MINIMIZE CONVERGED')
+
+                    # Reset rmsd
+                    self.rmsd = mathtools.INFINITY
+
                     break
 
                 self.folding_protocol_run_upto(nve_steps=chunk_steps)
+
+                # Calculate RMSD
+                self.take_snapshot()
+                self.calculate_rmsd()
+
+                # Print RMSD
+                if self.rmsd:
+                    misctools.color_print('MINIMIZE RMSD: %.2f' % (self.rmsd))
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
@@ -1337,14 +1374,14 @@ class RigidBodySimulation(Simulation):
 
             misctools.color_print('LJ EPSILON: %.1f' % (1.0))
             self.update_lj_potentials(epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
 
             misctools.color_print('ALL POTENTIALS ON')
             # 3. Update potential parameters from dictionary
             self.params_to_lj_potentials()
             self.params_to_harmonic_bonds()
 
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
 
             # Finally go for a longer run
             misctools.color_print('RB FINAL LONG STEP')
@@ -1802,7 +1839,8 @@ class CG3BodySimulation(Simulation):
 
     def minimize(self, time_step=0.001, nve_steps=1e6,
                  box_scale=2.0, buffer_distance=10.0,
-                 include_crossover=True, pdb_save_steps=1e5):
+                 include_crossover=True, pdb_save_steps=1e5,
+                 rmsd_tol=1.0):
         '''
         Minimization routine
         '''
@@ -1827,11 +1865,23 @@ class CG3BodySimulation(Simulation):
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged():
+                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
                     misctools.color_print('CG3B STEP: MINIMIZE CONVERGED')
+
+                    # Reset rmsd
+                    self.rmsd = mathtools.INFINITY
                     break
+
                 self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+                # Calculate RMSD
+                self.take_snapshot()
+                self.calculate_rmsd()
+
+                # Print RMSD
+                if self.rmsd:
+                    misctools.color_print('MINIMIZE RMSD: %.2f' % (self.rmsd))
 
                 # Update total steps
                 total_steps += chunk_steps

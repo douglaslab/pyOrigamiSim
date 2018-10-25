@@ -2,6 +2,10 @@ import numpy as np
 import math
 
 
+# CONSTANTS
+INFINITY = 1E20
+
+
 def overestimate_sphere_radius(num_edges, edge_length):
     '''
     Over estimation of a sphere radius from nn-distance
