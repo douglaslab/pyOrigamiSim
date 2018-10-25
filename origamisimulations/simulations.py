@@ -47,6 +47,8 @@ class Simulation:
         self.harmonic_dihedral_params  = {}
 
         self.snapshot                 = None
+        self.previous_snapshot        = None
+        self.final_snapshot           = None
 
         # Rigid bodies from Origami structure
         self.rigid_body_types         = []
@@ -600,6 +602,10 @@ class Simulation:
         '''
         Take system synapshot and save it to initial configuration file
         '''
+        # Store the previous snapshot
+        self.previous_snapshot = self.final_snapshot
+
+        # Take the new snapshot
         self.final_snapshot = self.system.take_snapshot()
 
     def create_harmonic_bonds(self):
@@ -1973,7 +1979,8 @@ class CG3BodySimulation(Simulation):
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
+        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
         # Write PDB output
         self.update_export_PDB()
@@ -2019,7 +2026,8 @@ class CG3BodySimulation(Simulation):
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
-        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=0.1*dt)
+        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
+        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
         # Write PDB output
         self.update_export_PDB()
@@ -2096,7 +2104,8 @@ class CG3BodySimulation(Simulation):
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
         self.disable_harmonic_dihedrals()
-        self.ramp_up_electrostatics(simulation_steps=simulation_steps, dt=dt)
+        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
+        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
         # Write PDB output
         self.update_export_PDB()
