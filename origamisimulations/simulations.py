@@ -1840,7 +1840,7 @@ class CG3BodySimulation(Simulation):
     def minimize(self, time_step=0.001, nve_steps=1e6,
                  box_scale=2.0, buffer_distance=10.0,
                  include_crossover=True, pdb_save_steps=1e5,
-                 rmsd_tol=1.0):
+                 rmsd_tol=0.1):
         '''
         Minimization routine
         '''
