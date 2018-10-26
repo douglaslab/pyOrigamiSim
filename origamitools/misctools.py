@@ -57,8 +57,8 @@ def write_config_file(fname, args_dict):
         yaml.dump(args_dict, outfile, default_flow_style=False)
 
 
-def color_print(text):
-    cprint(text, 'white', 'on_red', attrs=['bold'])
+def color_print(text, foreground_color='white', background_color='on_red'):
+    cprint(text, foreground_color, background_color, attrs=['bold'])
 
 
 def read_yaml_config(config_file):
