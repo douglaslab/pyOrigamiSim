@@ -22,6 +22,46 @@ def overestimate_sphere_radius(num_edges, edge_length):
     return (maximum_radius, maximum_vertices)
 
 
+def step_function(theta, k, A, B):
+    '''
+    Step function
+    '''
+    exp = np.exp(-k*theta)
+
+    return A*(1.0 - 1.0/(1.0+exp)) + B
+
+
+def deriv_step_function(theta, k, A, B):
+    '''
+    Derivative function
+    '''
+
+    exp = np.exp(-k*theta)
+
+    step_value = 1.0/(1.0+exp)
+
+    return -k*step_value*(1-step_value)
+
+
+def step_harmonic_dihedral(theta, kappa, theta0):
+    '''
+    Harmonic dihedral
+    '''
+    # Step function parameters
+    # Step function is necessary to prevent dihedral values less than 0
+
+    A = 1E4
+    B = 0
+    k = 1E2
+
+    step_value       = step_function(theta, k, A, B)
+    deriv_step_value = deriv_step_function(theta, k, A, B)
+
+    V = step_value + 0.5 * kappa * (theta-theta0)**2
+    F = -deriv_step_value + -kappa*(theta-theta0)
+    return (V, F)
+
+
 def harmonic_dihedral(theta, kappa, theta0):
     '''
     Harmonic dihedral

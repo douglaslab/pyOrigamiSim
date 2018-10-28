@@ -1805,7 +1805,7 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
                            'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 5E5, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
+                           'backbone-dihedral': {'k': 1E3, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
                                                                                      #   k:300 (axis-angle:1000)-harm
                                                                                      #   k:500 (axis-angle:1000)-harm
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
@@ -1830,7 +1830,7 @@ class CG3BodySimulation(Simulation):
         self.unit_steps = 1e3
 
         # Dihedral function
-        self.dihedral_func = mathtools.cosine_dihedral
+        self.dihedral_func = mathtools.step_harmonic_dihedral
 
     def update_export_PDB(self):
         '''
@@ -2078,7 +2078,7 @@ class CG3BodySimulation(Simulation):
         self.disable_far_potentials()
 
         # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
         self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
         self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
@@ -2152,8 +2152,7 @@ class CG3BodySimulation(Simulation):
         self.disable_far_potentials()
 
         # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON - DIHEDRALS OFF - CROSSOVERS ON')
-        self.disable_harmonic_dihedrals()
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
         self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
         self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
