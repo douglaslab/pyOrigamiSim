@@ -345,6 +345,7 @@ def main():
     else:
         CG3B_simulation.make_snapshot()
         CG3B_simulation.initialize_particles()
+        CG3B_simulation.expand_simulation(1.0)
         CG3B_simulation.make_init_gsd(CG3B_init_gsd)
         CG3B_simulation.make_init_xml(CG3B_init_xml)
 

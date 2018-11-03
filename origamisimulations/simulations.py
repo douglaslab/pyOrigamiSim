@@ -1798,14 +1798,14 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross': {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
                            'b-b-soft':  {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500  r0: np.pi
+                           'axis-angle':  {'k': 500, 'r0': np.pi},           # Original k: 500  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
-                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},        # Original k: 1000  r0: 0.5*np.pi
+                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
                            'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
                            'b-b-soft-angle':  {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 1E3, 'r0': 34.3*np.pi/180},    # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
+                           'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},   # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
                                                                                      #   k:300 (axis-angle:1000)-harm
                                                                                      #   k:500 (axis-angle:1000)-harm
                                                                                      # * k:1E6 (axis-angle:500)-gauss75
