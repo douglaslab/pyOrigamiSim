@@ -65,6 +65,8 @@ def main():
                         default=11000)
     parser.add_argument("-cgtemp", "--cgtemp", type=float, help="CG3B final langevin dynamics temperature in kT",
                         default=1.0)
+    parser.add_argument("-cgdistcutoff", "--cgdistcutoff", type=float, help="CG3B far-near distance cutoff",
+                        default=5.0)
 
     parser.add_argument("-noncircular",   "--noncircular",  action='store_true',
                         help="Treat scaffold as non-circular")
@@ -75,31 +77,32 @@ def main():
     args = parser.parse_args()
 
     # Prepare args dict
-    args_dict = {'input':      args.input,
-                 'output':     args.output,
-                 'boxscale':   args.boxscale,
-                 'rbljscale':  args.rbljscale,
-                 'rbljbuffer': args.rbljbuffer,
-                 'cgljscale':  args.cgljscale,
-                 'cgljbuffer': args.cgljbuffer,
-                 'gpu':        args.gpu,
-                 'cpu':        args.cpu,
-                 'vmd':        args.vmd,
-                 'maxhours':   args.maxhours,
-                 'verbose':    args.verbose,
-                 'rb':         args.rb,
-                 'rbnitr':     args.rbnitr,
-                 'rbnsteps':   args.rbnsteps,
-                 'rbfsteps':   args.rbfsteps,
-                 'rbcutoff':   args.rbcutoff,
-                 'rbparams':   args.rbparams,
-                 'cg':         args.cg,
-                 'cgnitr':     args.cgnitr,
-                 'cgnsteps':   args.cgnsteps,
-                 'cgfsteps':   args.cgfsteps,
-                 'cgparams':   args.cgparams,
-                 'cgtemp':     args.cgtemp,
-                 'restartcg':  args.restartcg,
+    args_dict = {'input':       args.input,
+                 'output':      args.output,
+                 'boxscale':    args.boxscale,
+                 'rbljscale':   args.rbljscale,
+                 'rbljbuffer':  args.rbljbuffer,
+                 'cgljscale':   args.cgljscale,
+                 'cgljbuffer':  args.cgljbuffer,
+                 'gpu':         args.gpu,
+                 'cpu':         args.cpu,
+                 'vmd':         args.vmd,
+                 'maxhours':    args.maxhours,
+                 'verbose':     args.verbose,
+                 'rb':          args.rb,
+                 'rbnitr':      args.rbnitr,
+                 'rbnsteps':    args.rbnsteps,
+                 'rbfsteps':    args.rbfsteps,
+                 'rbcutoff':    args.rbcutoff,
+                 'rbparams':    args.rbparams,
+                 'cg':          args.cg,
+                 'cgnitr':      args.cgnitr,
+                 'cgnsteps':    args.cgnsteps,
+                 'cgfsteps':    args.cgfsteps,
+                 'cgparams':    args.cgparams,
+                 'cgtemp':      args.cgtemp,
+                 'cgdistcutoff':args.cgdistcutoff, 
+                 'restartcg':   args.restartcg,
                  'noncircular': args.noncircular,
                  'rbport':      args.rbport,
                  'cgport':      args.cgport
@@ -137,6 +140,7 @@ def main():
     new_origami.get_oligos()
     new_origami.set_circularize(not args_dict['noncircular'])
     new_origami.get_scaffolds()
+    new_origami.set_soft_far_distance_cutoff(args_dict['cgdistcutoff'])
 
     # Circularize scaffolds if the scaffold is circular
     if not args_dict['noncircular']:

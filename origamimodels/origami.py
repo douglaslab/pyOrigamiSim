@@ -79,9 +79,19 @@ class Origami:
         self.num_inserts                  = {'ssDNA': 0, 'dsDNA': 0}
         self.num_skips                    = {'ssDNA': 0, 'dsDNA': 0}
 
+        # Far-near soft distance cutoff
+        self.soft_far_distance_cutoff     = 5.0
+
         # Origami PDB object
         self.CG3B_PDB                     = None
         self.FULL_PDB                     = None
+
+
+    def set_soft_far_distance_cutoff(self, distance_cutoff=5.0):
+        '''
+        Set soft far-near distance cutoff
+        '''
+        self.soft_far_distance_cutoff = distance_cutoff
 
     def expand_bodies(self, scale=1.0):
         '''
@@ -1883,6 +1893,9 @@ class Origami:
                 # 1. Create phosphate-phosphate and base-base bond
                 if forward_connection:
 
+                    # Determine p-p distance
+                    forward_connection.determine_p_p_distance()
+
                     # Get the simulation particle ids
                     current_phosphate_id = forward_connection.current_nucleotide.CG3B_sim_particle_ids["phosphate"]
                     next_phosphate_id    = forward_connection.next_nucleotide.CG3B_sim_particle_ids["phosphate"]
@@ -1908,16 +1921,18 @@ class Origami:
                         self.CG3B_simulation.crossover_particles.append(next_phosphate_id)
 
                     else:
-                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = "p-p-soft"
+                        # Set soft-bond type
+                        soft_bond_type = "p-p-soft-near"
+
+                        # Check if the distance is above the cutoff value
+                        if forward_connection.get_p_p_distance() > self.soft_far_distance_cutoff:
+                            soft_bond_type = "p-p-soft-far"
+
+                        self.CG3B_simulation.harmonic_bonds[(current_phosphate_id, next_phosphate_id)] = soft_bond_type
 
                         #  Add soft particles to list
                         self.CG3B_simulation.soft_particles.append(current_phosphate_id)
                         self.CG3B_simulation.soft_particles.append(next_phosphate_id)
-
-                        # Make b-b-soft connections only between dsDNA segments
-                        if(current_group and next_group and
-                           current_group.type == 'dsDNA' and next_group.type == 'dsDNA'):
-                            self.CG3B_simulation.harmonic_bonds[(current_base_id, next_base_id)] = "b-b-soft"
 
                 # 2. Create phosphate-base bond
                 phosphate_id = current_nucleotide.CG3B_sim_particle_ids["phosphate"]
@@ -2036,16 +2051,6 @@ class Origami:
                         self.CG3B_simulation.harmonic_angles[(previous_base_id,
                                                               current_base_id,
                                                               next_base_id)] = "b-b-cross-angle"
-                    # Add b-b-soft-angle only if all three consecutive nucleotide groups are dsDNA
-                    elif(forward_connection.is_soft() and
-                         forward_connection.current_nucleotide.nucleotide_group.is_dsDNA() and
-                         forward_connection.next_nucleotide.nucleotide_group.is_dsDNA() and
-                         reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
-
-                        # Add the base-base-base bond to dictionary
-                        self.CG3B_simulation.harmonic_angles[(previous_base_id,
-                                                              current_base_id,
-                                                              next_base_id)] = "b-b-soft-angle"
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -2275,6 +2280,26 @@ class Connection:
         self.type                     = None
         self.crossover_distance       = 1.5
 
+        self.p_p_distance             = None
+
+
+    def determine_p_p_distance(self):
+        '''
+        Get the distance for the connection
+        '''
+        current_coordinate = self.current_nucleotide.coordinates["phosphate"]
+        next_coordinate    = self.next_nucleotide.coordinates["phosphate"]
+
+        self.p_p_distance  = mathtools.eular_distance(current_coordinate, next_coordinate)
+
+        return self.p_p_distance
+
+    def get_p_p_distance(self):
+        '''
+        Get p-p distance
+        '''
+        return self.p_p_distance
+
     def is_near_contact(self):
         if(self.current_nucleotide.vh == self.next_nucleotide.vh and
            np.abs(self.current_nucleotide.idx-self.next_nucleotide.idx) == 1):
@@ -2289,9 +2314,13 @@ class Connection:
         return not self.is_near_contact()
 
     def is_far_dsDNA_connection(self):
+        # Get far-near distance cutoff
+        distance_cutoff = self.current_nucleotide.origami.soft_far_distance_cutoff
+
         if(self.is_soft() and
            self.current_nucleotide_group.is_dsDNA() and
-           self.next_nucleotide_group.is_dsDNA()):
+           self.next_nucleotide_group.is_dsDNA() and
+           self.p_p_distance and self.p_p_distance > distance_cutoff):
 
             # Get directions
             current_direction = self.current_nucleotide.direction
