@@ -467,6 +467,22 @@ class Simulation:
             # Add distance to list
             self.bond_distances[bond_type][(particle_id_a, particle_id_b)] = distance_a_b
 
+    def read_distance(self, particle_id_a, particle_id_b):
+        '''
+        Get the distance between two particles
+        '''
+        if(particle_id_a < len(self.system_particles) and
+           particle_id_b < len(self.system_particles)):
+
+            particle_pos_a = self.system.particles[particle_id_a].position
+            particle_pos_b = self.system.particles[particle_id_b].position
+
+            distance_a_b = mathtools.eular_distance(particle_pos_a, particle_pos_b)
+
+            return distance_a_b
+        else:
+            return None
+
     def center_particles(self):
         '''
         Center the particles
@@ -2076,6 +2092,7 @@ class CG3BodySimulation(Simulation):
 
         # Disable far potentials
         self.disable_far_potentials()
+        self.disable_bb_potentials()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2150,6 +2167,7 @@ class CG3BodySimulation(Simulation):
 
         # Disable far potentials
         self.disable_far_potentials()
+        self.disable_bb_potentials()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
