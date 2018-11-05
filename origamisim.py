@@ -56,7 +56,7 @@ def main():
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=1)
+                        help="Number of iterations for the CG3B multistep protocol", default=2)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,

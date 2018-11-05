@@ -1813,7 +1813,7 @@ class CG3BodySimulation(Simulation):
 
                            'b-b-cross': {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 500, 'r0': np.pi},           # Original k: 500  r0: np.pi
+                           'axis-angle':  {'k': 500, 'r0': np.pi},            # Original k: 500  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
@@ -2041,6 +2041,12 @@ class CG3BodySimulation(Simulation):
         # Set box size
         self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
+        # Disable far potentials
+        self.disable_far_potentials()
+
+        # Disable dihedrals
+        self.disable_harmonic_dihedrals()
+
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
         self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
@@ -2051,7 +2057,10 @@ class CG3BodySimulation(Simulation):
 
         try:
             for i in range(num_steps):
+                # Enable dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
+                self.enable_harmonic_dihedrals()
+
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
                 # Write PDB output
@@ -2062,6 +2071,10 @@ class CG3BodySimulation(Simulation):
             self.enable_far_potentials()
             self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # Turn off b-b-cross bonds
+            misctools.color_print('b-b-cross OFF')
+            self.disable_bb_potentials()
 
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
@@ -2087,6 +2100,9 @@ class CG3BodySimulation(Simulation):
 
         # Disable far potentials
         self.disable_far_potentials()
+
+        # Disable dihedrals
+        self.disable_harmonic_dihedrals()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2119,18 +2135,18 @@ class CG3BodySimulation(Simulation):
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
 
-                # 4. Turn off b-b-cross bonds
-                misctools.color_print('b-b-cross OFF')
-                self.disable_bb_potentials()
-
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-                # 5. Enable far potentials
+                # 4. Enable far potentials
                 misctools.color_print('CG3B FAR POTENTIALS ON')
                 self.enable_far_potentials()
                 self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # Turn off b-b-cross bonds
+            misctools.color_print('b-b-cross OFF')
+            self.disable_bb_potentials()
+
+            misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
             # Write PDB output
             self.update_export_PDB()
@@ -2161,6 +2177,9 @@ class CG3BodySimulation(Simulation):
 
         # Disable far potentials
         self.disable_far_potentials()
+
+        # Disable dihedrals
+        self.disable_harmonic_dihedrals()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2208,19 +2227,7 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 4. Turn off b-b-cross bonds
-                misctools.color_print('b-b-cross OFF')
-                self.disable_bb_potentials()
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 5. Activate electrostatics phosphate-phosphate repulsion
+                # 4. Activate electrostatics phosphate-phosphate repulsion
                 misctools.color_print('CG3B FAR POTENTIALS ON')
                 self.enable_far_potentials()
 
@@ -2231,6 +2238,18 @@ class CG3BodySimulation(Simulation):
                 self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            # Turn off b-b-cross bonds
+            misctools.color_print('b-b-cross OFF')
+            self.disable_bb_potentials()
+
+            self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
+            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
             # Write PDB output
             self.update_export_PDB()
@@ -2562,7 +2581,7 @@ class CG3BodySimulation(Simulation):
                                           r0=self.sim_params['b-b']['r0'])
         self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
                                           r0=self.sim_params['p-p-rigid']['r0'])
-        
+
         self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=self.sim_params['p-p-soft']['k'],
                                           r0=self.sim_params['p-p-soft']['r0'])
 

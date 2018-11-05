@@ -2282,7 +2282,6 @@ class Connection:
 
         self.p_p_distance             = None
 
-
     def determine_p_p_distance(self):
         '''
         Get the distance for the connection
@@ -2314,13 +2313,12 @@ class Connection:
         return not self.is_near_contact()
 
     def is_far_dsDNA_connection(self):
-        # Get far-near distance cutoff
-        distance_cutoff = self.current_nucleotide.origami.soft_far_distance_cutoff
-
+        '''
+        Criteria for far dsDNA connection
+        '''
         if(self.is_soft() and
            self.current_nucleotide_group.is_dsDNA() and
-           self.next_nucleotide_group.is_dsDNA() and
-           self.p_p_distance and self.p_p_distance > distance_cutoff):
+           self.next_nucleotide_group.is_dsDNA()):
 
             # Get directions
             current_direction = self.current_nucleotide.direction
