@@ -1254,7 +1254,7 @@ class RigidBodySimulation(Simulation):
         # Create wall group
         self.create_wall_group()
 
-        # Get sphere parameters
+        # Get sphere parameters - Multiply by 2 to get an over estimation
         sphere_maximum_radius = self.get_sphere_maximum_radius()
         sphere_nn_distance    = self.get_sphere_nn_distance()
 
@@ -1813,7 +1813,7 @@ class CG3BodySimulation(Simulation):
 
                            'b-b-cross': {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
 
-                           'axis-angle':  {'k': 500, 'r0': np.pi},            # Original k: 500  r0: np.pi
+                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 

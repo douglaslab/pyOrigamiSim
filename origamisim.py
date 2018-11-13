@@ -328,9 +328,10 @@ def main():
     # Prepare for CG3B simulation
     new_origami.prepare_CG3B_particles()
     new_origami.prepare_CG3B_lj_map()
+    new_origami.set_nucleotide_group_connections()
     new_origami.prepare_CG3B_harmonic_bonds()
-    new_origami.prepare_CG3B_harmonic_angles()
     new_origami.prepare_CG3B_harmonic_dihedrals()
+    new_origami.prepare_CG3B_harmonic_angles()
 
     # Start the CG3B simulation
     CG3B_simulation         = new_origami.CG3B_simulation
