@@ -2,6 +2,10 @@ import numpy as np
 import math
 
 
+# CONSTANTS
+INFINITY = 1E20
+
+
 def overestimate_sphere_radius(num_edges, edge_length):
     '''
     Over estimation of a sphere radius from nn-distance
@@ -18,6 +22,46 @@ def overestimate_sphere_radius(num_edges, edge_length):
     return (maximum_radius, maximum_vertices)
 
 
+def step_function(theta, k, A, B):
+    '''
+    Step function
+    '''
+    exp = np.exp(-k*theta)
+
+    return A*(1.0 - 1.0/(1.0+exp)) + B
+
+
+def deriv_step_function(theta, k, A, B):
+    '''
+    Derivative function
+    '''
+
+    exp = np.exp(-k*theta)
+
+    step_value = 1.0/(1.0+exp)
+
+    return -k*step_value*(1-step_value)
+
+
+def step_harmonic_dihedral(theta, kappa, theta0):
+    '''
+    Harmonic dihedral
+    '''
+    # Step function parameters
+    # Step function is necessary to prevent dihedral values less than 0
+
+    A = 1E4
+    B = 0
+    k = 1E2
+
+    step_value       = step_function(theta, k, A, B)
+    deriv_step_value = deriv_step_function(theta, k, A, B)
+
+    V = step_value + 0.5 * kappa * (theta-theta0)**2
+    F = -deriv_step_value + -kappa*(theta-theta0)
+    return (V, F)
+
+
 def harmonic_dihedral(theta, kappa, theta0):
     '''
     Harmonic dihedral
@@ -25,6 +69,7 @@ def harmonic_dihedral(theta, kappa, theta0):
     V = 0.5 * kappa * (theta-theta0)**2
     F = -kappa*(theta-theta0)
     return (V, F)
+
 
 def cosine_dihedral(theta, kappa, theta0, freq=1.0):
     '''
@@ -42,6 +87,33 @@ def gaussian_dihedral(theta, kappa, theta0, sigma=75.0):
     V =  kappa*(1 - np.exp(-(theta-theta0)**2/sigma**2))
     F = -2*(theta-theta0)/sigma**2*kappa*np.exp(-(theta-theta0)**2/sigma**2)
     return (V, F)
+
+
+def unit_vector(vec):
+    '''
+    Calculate unit vector
+    '''
+    return vec/vector_length(vec)
+
+
+def dist_to_vec(points, vec_start_point, vec_end_point):
+    '''
+    Get the distance to a vector along a point
+    '''
+    vec = vec_end_point - vec_start_point
+    vec_length = vector_length(vec) 
+    vec_unit   = unit_vector(vec)
+
+    # Get the point vectors
+    point_vecs   = points - vec_start_point
+    point_dists2 = np.sum(point_vecs**2,axis=1)
+    proj_dists   = point_vecs.dot(vec_unit)
+    normal_dists = np.sqrt(point_dists2 - proj_dists**2) 
+
+    # Normalized projected distances
+    proj_dists_normalized = proj_dists/vec_length
+
+    return normal_dists, proj_dists_normalized
 
 
 def nn_dist_on_sphere(radius, num_points):

@@ -5,24 +5,14 @@
 # @Link    : http://example.org
 # @Version : $Id$
 
-import numpy as np
-import cadnano
-import origamisimtools
 import argparse
 import os
 import sys
-import glob
-import datetime
-import subprocess
-
+import cadnano
 from cadnano.document import Document
-from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
-from hoomd import md
-from shutil import copyfile
-from termcolor import cprint
 
-import gsd.hoomd
-import math
+import origamitools.misctools as misctools
+from origamimodels.origami import Origami
 
 
 class Origami:
@@ -4808,10 +4798,6 @@ def write_input_parameters(fname, args_dict):
     f.close()
 
 
-def color_print(text):
-    cprint(text, 'white', 'on_red', attrs=['bold'])
-
-
 def main():
 
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -4819,8 +4805,8 @@ def main():
     parser.add_argument("-i",   "--input",    type=str,   help="Cadnano json file")
     parser.add_argument("-o",   "--output",   type=str,   help="Output directory", default=None)
 
-    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",              default=100)
-    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=4.0)
+    parser.add_argument("-bs",    "--boxscale",   type=float, help="Box scale",                 default=100)
+    parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
     parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
@@ -4833,7 +4819,7 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'single', 'minimize'], default='minimize',
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
@@ -4852,116 +4838,99 @@ def main():
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
-                        help="Number of iterations for the CG3B multistep protocol", default=1)
+                        help="Number of iterations for the CG3B multistep protocol", default=2)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
-                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e7)
+                        help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
                         help="Final number of steps for the CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
+    parser.add_argument("-cgtemp", "--cgtemp", type=float, help="CG3B final langevin dynamics temperature in kT",
+                        default=1.0)
+    parser.add_argument("-cgdistcutoff", "--cgdistcutoff", type=float, help="CG3B far-near distance cutoff",
+                        default=5.0)
 
-    parser.add_argument("-circularize",   "--circularize",  action='store_true',
-                        help="Circularize scaffolds prior to simulation")
+    parser.add_argument("-noncircular",   "--noncircular",  action='store_true',
+                        help="Treat scaffold as non-circular")
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
+    parser.add_argument("-config",   "--config", type=str,   help="YAML format config file", default='')
 
     args = parser.parse_args()
 
-    # Check if the required arguments are passed to the code
-    if args.input is None:
-        parser.print_help()
-        sys.exit('Input file does not exist!')
-
-    # Assign the parameters
-    input_filename       = args.input
-    output_directory     = args.output
-
-    box_scale             = args.boxscale
-    rb_lj_box_scale       = args.rbljscale
-    rb_lj_buffer_distance = args.rbljbuffer
-
-    cg_lj_box_scale       = args.cgljscale
-    cg_lj_buffer_distance = args.cgljbuffer
-
-    verbose_level        = args.verbose
-    force_cpu            = args.cpu
-    gpu_id               = args.gpu
-    vmd_on               = args.vmd
-    max_hours            = args.maxhours
-
-    rb_protocol          = args.rb
-    rb_nitr              = args.rbnitr
-    rb_nsteps            = args.rbnsteps
-    rb_fsteps            = args.rbfsteps
-    rb_interbody_cutoff  = args.rbcutoff
-    rb_sim_parameters    = parse_sim_parameters(args.rbparams)
-    rb_port              = args.rbport
-
-    cg3b_protocol        = args.cg
-    cg3b_nitr            = args.cgnitr
-    cg3b_nsteps          = args.cgnsteps
-    cg3b_fsteps          = args.cgfsteps
-    cg3b_sim_parameters  = parse_sim_parameters(args.cgparams)
-    cg3b_restart         = args.restartcg
-    cg3b_port            = args.cgport
-
-    circularize          = args.circularize
-
     # Prepare args dict
-    args_dict = {'input':      args.input,
-                 'output':     args.output,
-                 'boxscale':   args.boxscale,
-                 'rbljscale':  args.rbljscale,
-                 'rbljbuffer': args.rbljbuffer,
-                 'cgljscale':  args.cgljscale,
-                 'cgljbuffer': args.cgljbuffer,
-                 'gpu':        args.gpu,
-                 'cpu':        args.cpu,
-                 'vmd':        args.vmd,
-                 'maxhours':   args.maxhours,
-                 'rb':         args.rb,
-                 'rbnitr':     args.rbnitr,
-                 'rbnsteps':   args.rbnsteps,
-                 'rbfsteps':   args.rbfsteps,
-                 'rbcutoff':   args.rbcutoff,
-                 'rbparams':   args.rbparams,
-                 'cg':         args.cg,
-                 'cgnitr':     args.cgnitr,
-                 'cgnsteps':   args.cgnsteps,
-                 'cgfsteps':   args.cgfsteps,
-                 'cgparams':   args.cgparams,
-                 'restartcg':  args.restartcg,
-                 'circularize': args.circularize,
+    args_dict = {'input':       args.input,
+                 'output':      args.output,
+                 'boxscale':    args.boxscale,
+                 'rbljscale':   args.rbljscale,
+                 'rbljbuffer':  args.rbljbuffer,
+                 'cgljscale':   args.cgljscale,
+                 'cgljbuffer':  args.cgljbuffer,
+                 'gpu':         args.gpu,
+                 'cpu':         args.cpu,
+                 'vmd':         args.vmd,
+                 'maxhours':    args.maxhours,
+                 'verbose':     args.verbose,
+                 'rb':          args.rb,
+                 'rbnitr':      args.rbnitr,
+                 'rbnsteps':    args.rbnsteps,
+                 'rbfsteps':    args.rbfsteps,
+                 'rbcutoff':    args.rbcutoff,
+                 'rbparams':    args.rbparams,
+                 'cg':          args.cg,
+                 'cgnitr':      args.cgnitr,
+                 'cgnsteps':    args.cgnsteps,
+                 'cgfsteps':    args.cgfsteps,
+                 'cgparams':    args.cgparams,
+                 'cgtemp':      args.cgtemp,
+                 'cgdistcutoff':args.cgdistcutoff, 
+                 'restartcg':   args.restartcg,
+                 'noncircular': args.noncircular,
                  'rbport':      args.rbport,
                  'cgport':      args.cgport
                  }
 
-    # Check if input file exists
-    if not os.path.isfile(input_filename):
+    # Read config file
+    config_dict = {}
+    if os.path.isfile(args.config):
+        config_dict = misctools.read_yaml_config(args.config)
+
+    # Assign contents of config dictionary to args_dict
+    misctools.assign_dicts(config_dict, args_dict)
+
+    # Check if the input file exists
+    if args_dict['input'] is None or not os.path.isfile(args_dict['input']):
+        parser.print_help()
         sys.exit('Input file does not exist!')
+
+    # Parse the simulation parameters
+    rb_sim_parameters    = misctools.parse_sim_parameters(args_dict['rbparams'])
+    cg3b_sim_parameters  = misctools.parse_sim_parameters(args_dict['cgparams'])
 
     # Initialize cadnano
     app = cadnano.app()
     doc = app.document = Document()
 
     # Read cadnano input file
-    doc.readFile(input_filename)
+    doc.readFile(args_dict['input'])
 
     # Parse the structure for simulation
     new_origami      = Origami()
     new_origami.part = doc.activePart()
 
-    new_origami.set_output_directory(input_filename, output_directory)
+    new_origami.set_output_directory(args_dict['input'], args_dict['output'])
     new_origami.get_oligos()
-    new_origami.set_circularize(circularize)
+    new_origami.set_circularize(not args_dict['noncircular'])
     new_origami.get_scaffolds()
+    new_origami.set_soft_far_distance_cutoff(args_dict['cgdistcutoff'])
 
-    # Circularize scaffolds if the circulazation is turned on
-    if circularize:
+    # Circularize scaffolds if the scaffold is circular
+    if not args_dict['noncircular']:
         new_origami.circularize_scaffolds()
 
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
+    new_origami.count_skips_inserts()
     new_origami.incorporate_skips()
     new_origami.incorporate_inserts()
     new_origami.create_connections()
@@ -4970,47 +4939,51 @@ def main():
     new_origami.assign_ssDNA_cluster_groups()
     new_origami.shift_nucleotides()
     new_origami.center_origami()
+    new_origami.expand_bodies(2.0)
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
-    new_origami.count_skips_inserts()
+    new_origami.find_central_ssDNA_nucleotides(include_all=False, max_bodies=1)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
-        cg3b_protocol = 'single'
-        cg3b_nitr = 1
-
-        # Update args dictionary
-        args_dict['cg'] = cg3b_protocol
-        args_dict['cgnitr'] = cg3b_nitr
+        args_dict['cg']     = 'single'
+        args_dict['cgnitr'] = 1
 
     # Set output files
-    head, tail      = os.path.split(input_filename)
+    head, tail      = os.path.split(args_dict['input'])
     root, ext       = os.path.splitext(tail)
 
     # Simulation output files
     message_output       = new_origami.output_directory+'/'+root+'_messages.txt'
     RB_init_xml          = new_origami.output_directory+'/'+root+'_RB_init.xml'
     RB_init_vmd          = new_origami.output_directory+'/'+root+'_RB_vmd.init'
+    RB_init_pdb          = new_origami.output_directory+'/'+root+'_RB_init.pdb'
+    RB_init_gsd          = new_origami.output_directory+'/'+root+'_RB_init.gsd'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
+    RB_backup_filename   = new_origami.output_directory+'/'+root+'_RB_backup.gsd'
     RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
+    RB_final_pdb         = new_origami.output_directory+'/'+root+'_RB_final.pdb'
     RB_log_filename      = new_origami.output_directory+'/'+root+'_RB.log'
 
     CG3B_init_xml          = new_origami.output_directory+'/'+root+'_CG3B_init.xml'
     CG3B_init_vmd          = new_origami.output_directory+'/'+root+'_CG3B_vmd.init'
+    CG3B_init_pdb          = new_origami.output_directory+'/'+root+'_CG3B_init.pdb'
     CG3B_init_gsd          = new_origami.output_directory+'/'+root+'_CG3B_init.gsd'
     CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
+    CG3B_final_pdb         = new_origami.output_directory+'/'+root+'_CG3B_final.pdb'
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
+    CG3B_backup_filename   = new_origami.output_directory+'/'+root+'_CG3B_backup.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
 
-    args_filename        = new_origami.output_directory+'/args.txt'
+    args_filename        = new_origami.output_directory+'/args.yaml'
     rb_params_filename   = new_origami.output_directory+'/rb_simparams.txt'
     cg3b_params_filename = new_origami.output_directory+'/cg3b_simparams.txt'
 
     # Write args to args file
-    write_input_parameters(args_filename, args_dict)
+    misctools.write_config_file(args_filename, args_dict)
 
     # Prepare for Rigid-Body simulation
     new_origami.prepare_RB_rigid_body_centers()
@@ -5018,16 +4991,22 @@ def main():
     new_origami.prepare_RB_harmonic_bonds()
     new_origami.prepare_RB_dummy_bonds()
     new_origami.prepare_RB_special_bonds()
+    new_origami.prepare_CG3B_PDB_particles()
+
+    # Check the topology of the interbody bonds
+    # new_origami.check_interbody_connections()
 
     # Initialize RB simulation
     RB_simulation         = new_origami.RB_simulation
     RB_simulation.origami = new_origami
-    RB_simulation.set_wall_time(max_hours)
-    RB_simulation.determine_box_dimensions(box_scale)
+    RB_simulation.set_wall_time(args_dict['maxhours'])
+    RB_simulation.determine_box_dimensions(args_dict['boxscale'])
     RB_simulation.set_box_dimensions()
-    RB_simulation.initialize_relax_md(gpu_id, force_cpu, verbose_level, message_output)
+    RB_simulation.initialize_relax_md(args_dict['gpu'], args_dict['cpu'], args_dict['verbose'], message_output)
     RB_simulation.set_restart_gsd(RB_restart_filename)
     RB_simulation.set_movie_gsd(RB_output_filename)
+    RB_simulation.set_backup_gsd(RB_backup_filename)
+    RB_simulation.assign_soft_bodies()
     RB_simulation.estimate_spherical_proj_params()
 
     # Read simulation parameters
@@ -5059,39 +5038,54 @@ def main():
         # Set logger
         RB_simulation.set_logger(RB_log_filename)
 
+        # Export init PDB
+        new_origami.export_PDB(RB_init_pdb)
+
         # Set IMD
-        if vmd_on:
-            RB_simulation.set_imd(imd_port=rb_port)
+        if args_dict['vmd']:
+            RB_simulation.set_imd(imd_port=args_dict['rbport'])
             # Write init xml
             RB_simulation.make_init_xml(RB_init_xml)
             # Write VMD init
-            RB_simulation.make_init_vmd(RB_init_vmd, imd_port=rb_port)
+            RB_simulation.make_init_vmd(RB_init_vmd, imd_port=args_dict['rbport'])
             # Write vmd init file
             RB_simulation.start_vmd()
 
+        RB_simulation.expand_simulation(1.0)
+
+        # Make init gsd file
+        RB_simulation.make_init_gsd(RB_init_gsd)
+
+        # Take snapshot of the system
+        RB_simulation.take_snapshot()
+
         # Apply folding protocol
-        if len(new_origami.rigid_bodies) == 1 or rb_protocol == 'single':
+        if len(new_origami.rigid_bodies) == 1 or args_dict['rb'] == 'skip':
             None
-        elif rb_protocol == 'multi':
-            RB_simulation.get_particle_density()
-            RB_simulation.multi_body_protocol(box_scale=rb_lj_box_scale,
-                                              buffer_distance=rb_lj_buffer_distance,
-                                              num_steps=rb_nitr,
-                                              bond_tolerance=rb_interbody_cutoff,
-                                              simulation_steps=rb_nsteps,
-                                              final_steps=rb_fsteps)
-        elif rb_protocol == 'minimize':
-            RB_simulation.minimize_protocol(box_scale=rb_lj_box_scale,
-                                            buffer_distance=rb_lj_buffer_distance,
-                                            num_steps=rb_nitr,
-                                            bond_tolerance=rb_interbody_cutoff,
-                                            simulation_steps=rb_nsteps,
-                                            final_steps=rb_fsteps)
+        elif args_dict['rb'] == 'single':
+            RB_simulation.single_step_protocol(box_scale=args_dict['rbljscale'],
+                                               buffer_distance=args_dict['rbljbuffer'],
+                                               simulation_steps=args_dict['rbnsteps'],
+                                               final_steps=args_dict['rbfsteps'])
+        elif args_dict['rb'] == 'multi':
+            RB_simulation.multi_body_protocol(box_scale=args_dict['rbljscale'],
+                                              buffer_distance=args_dict['rbljbuffer'],
+                                              num_steps=args_dict['rbnitr'],
+                                              bond_tolerance=args_dict['rbcutoff'],
+                                              simulation_steps=args_dict['rbnsteps'],
+                                              final_steps=args_dict['rbfsteps'])
+        elif args_dict['rb'] == 'minimize':
+            RB_simulation.minimize_protocol(box_scale=args_dict['rbljscale'],
+                                            buffer_distance=args_dict['rbljbuffer'],
+                                            num_steps=args_dict['rbnitr'],
+                                            bond_tolerance=args_dict['rbcutoff'],
+                                            simulation_steps=args_dict['rbnsteps'],
+                                            final_steps=args_dict['rbfsteps'])
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
 
-        if vmd_on:
+        if args_dict['vmd']:
             # Kill vmd
             RB_simulation.kill_vmd()
 
@@ -5104,14 +5098,22 @@ def main():
     # Update Origami particle positions, velocities and quaternions
     new_origami.update_from_RB_simulation(RB_final_filename)
     new_origami.center_origami()
+
+    # Shift the rigid bodies to create some space between parts
+    new_origami.expand_bodies(scale=1.1)
     new_origami.determine_box_dimensions()
+
+    # Export final PDB
+    new_origami.update_CG3B_PDB_particles()
+    new_origami.export_PDB(RB_final_pdb)
 
     # Prepare for CG3B simulation
     new_origami.prepare_CG3B_particles()
     new_origami.prepare_CG3B_lj_map()
+    new_origami.set_nucleotide_group_connections()
     new_origami.prepare_CG3B_harmonic_bonds()
-    new_origami.prepare_CG3B_harmonic_angles()
     new_origami.prepare_CG3B_harmonic_dihedrals()
+    new_origami.prepare_CG3B_harmonic_angles()
 
     # Start the CG3B simulation
     CG3B_simulation         = new_origami.CG3B_simulation
@@ -5120,18 +5122,27 @@ def main():
     CG3B_simulation.determine_box_dimensions()
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
+    CG3B_simulation.set_backup_gsd(CG3B_backup_filename)
+    CG3B_simulation.set_pdb_file(CG3B_final_pdb)
+    CG3B_simulation.set_temperature(args_dict['cgtemp'])
 
     # Check if the restart or init file exists
-    if not cg3b_restart and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
+    if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
         CG3B_simulation.init_from_gsd(CG3B_init_gsd, CG3B_restart_filename)
     else:
         CG3B_simulation.make_snapshot()
         CG3B_simulation.initialize_particles()
+        CG3B_simulation.expand_simulation(1.0)
         CG3B_simulation.make_init_gsd(CG3B_init_gsd)
         CG3B_simulation.make_init_xml(CG3B_init_xml)
 
     # Center particles
     CG3B_simulation.center_particles()
+
+    # Export final PDB
+    new_origami.update_from_CG3B_simulation(CG3B_init_gsd)
+    new_origami.update_CG3B_PDB_particles()
+    new_origami.export_PDB(CG3B_init_pdb)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
@@ -5145,7 +5156,7 @@ def main():
     CG3B_simulation.set_particle_diameter()
 
     # If restartcg is on overwrite the move
-    CG3B_simulation.dump_settings(overwrite_movie=cg3b_restart)
+    CG3B_simulation.dump_settings(overwrite_movie=args_dict['restartcg'])
     CG3B_simulation.update_sim_parameters(cg3b_sim_parameters)
     CG3B_simulation.write_simulation_parameters(cg3b_params_filename)
 
@@ -5155,13 +5166,16 @@ def main():
     # Set logger
     CG3B_simulation.set_logger(CG3B_log_filename)
 
+    # Take a snapshot
+    CG3B_simulation.take_snapshot()
+
     # Set IMD
-    if vmd_on:
-        CG3B_simulation.set_imd(imd_port=cg3b_port)
+    if args_dict['vmd']:
+        CG3B_simulation.set_imd(imd_port=args_dict['cgport'])
         # Write init xml
         CG3B_simulation.make_init_xml(CG3B_init_xml)
         # Write VMD init
-        CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=cg3b_port)
+        CG3B_simulation.make_init_vmd(CG3B_init_vmd, imd_port=args_dict['cgport'])
         # Write vmd init file
         CG3B_simulation.start_vmd()
 
@@ -5170,29 +5184,29 @@ def main():
         CG3B_simulation.expand_simulation(1.0)
 
     # Apply the coarse-grained protocol
-    if cg3b_protocol == 'multi':
-        CG3B_simulation.multi_step_simulate_protocol(box_scale=cg_lj_box_scale,
-                                                     buffer_distance=cg_lj_buffer_distance,
-                                                     num_steps=cg3b_nitr,
-                                                     simulation_steps=cg3b_nsteps,
-                                                     final_steps=cg3b_fsteps,
+    if args_dict['cg'] == 'multi':
+        CG3B_simulation.multi_step_simulate_protocol(box_scale=args_dict['cgljscale'],
+                                                     buffer_distance=args_dict['cgljbuffer'],
+                                                     num_steps=args_dict['cgnitr'],
+                                                     simulation_steps=args_dict['cgnsteps'],
+                                                     final_steps=args_dict['cgfsteps'],
                                                      dt=0.0001)
-    elif cg3b_protocol == 'single':
-        CG3B_simulation.single_step_protocol(box_scale=cg_lj_box_scale,
-                                             buffer_distance=cg_lj_buffer_distance,
-                                             num_steps=cg3b_nitr,
-                                             simulation_steps=cg3b_nsteps,
-                                             final_steps=cg3b_fsteps,
+    elif args_dict['cg'] == 'single':
+        CG3B_simulation.single_step_protocol(box_scale=args_dict['cgljscale'],
+                                             buffer_distance=args_dict['cgljbuffer'],
+                                             num_steps=args_dict['cgnitr'],
+                                             simulation_steps=args_dict['cgnsteps'],
+                                             final_steps=args_dict['cgfsteps'],
                                              dt=0.001)
-    elif cg3b_protocol == 'minimize':
-        CG3B_simulation.multi_step_minimize_protocol(box_scale=cg_lj_box_scale,
-                                                     buffer_distance=cg_lj_buffer_distance,
-                                                     num_steps=cg3b_nitr,
-                                                     simulation_steps=cg3b_nsteps,
-                                                     final_steps=cg3b_fsteps,
+    elif args_dict['cg'] == 'minimize':
+        CG3B_simulation.multi_step_minimize_protocol(box_scale=args_dict['cgljscale'],
+                                                     buffer_distance=args_dict['cgljbuffer'],
+                                                     num_steps=args_dict['cgnitr'],
+                                                     simulation_steps=args_dict['cgnsteps'],
+                                                     final_steps=args_dict['cgfsteps'],
                                                      dt=0.001)
 
-    if vmd_on:
+    if args_dict['vmd']:
         # Kill vmd
         CG3B_simulation.kill_vmd()
         # Disable IMD
