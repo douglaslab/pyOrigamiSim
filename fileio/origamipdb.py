@@ -6,6 +6,15 @@
 # @Version : $Id$
 
 
+class RefPDB:
+    '''
+    Reference PDB models for full atom structure building
+    '''
+    def __init__(self):
+        self.fname = None
+        self.pdb   = None
+
+
 class OrigamiPDB:
     '''
     PDB class for DNA origami
@@ -31,6 +40,11 @@ class OrigamiPDB:
         for bond in self.bonds:
             bond.write(file_handle)
 
+    def read_pdb(self, fname):
+        '''
+        Read pdb
+        '''
+        
 
 class OrigamiModel:
     '''
@@ -69,7 +83,7 @@ class OrigamiTer:
      1 -  6        Record name   "TER   "
      7 - 11        Integer       serial          Serial number.
     18 - 20        Residue name  resName         Residue name.
-    22             Character     chainID         Chain identifier.
+    21 - 22        Character     chainID         Chain identifier.
     23 - 26        Integer       resSeq          Residue sequence number.
     27             AChar         iCode           Insertion code.
     '''
@@ -81,7 +95,7 @@ class OrigamiTer:
         self.iCode   = ''
 
     def write(self, file_handle):
-        self.line = "{0:<6}{1:>5d}      {2:3} {3:1}{4:>4d}{5:1}\n".format("TER",
+        self.line = "{0:<6}{1:>5d}      {2:3}{3:>2}{4:>4d}{5:1}\n".format("TER",
                                                                           self.serial,
                                                                           self.resName,
                                                                           self.chainID,
@@ -109,7 +123,7 @@ class OrigamiAtom:
     13 - 16        Atom          name         Atom name.
     17             Character     altLoc       Alternate location indicator.
     18 - 20        Residue name  resName      Residue name.
-    22             Character     chainID      Chain identifier.
+    21 - 22        Character     chainID      Chain identifier.
     23 - 26        Integer       resSeq       Residue sequence number.
     27             AChar         iCode        Code for insertion of residues.
     31 - 38        Real(8.3)     x            Orthogonal coordinates for X in Angstroms.
@@ -141,7 +155,7 @@ class OrigamiAtom:
         self.nucleotide = None
 
     def write(self, file_handle):
-        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3} {5:1}{6:>4d}{7:1}   "
+        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3}{5:>2}{6:>4d}{7:1}   "
                          "{8:>8.3f}{9:>8.3f}{10:>8.3f}{11:>6.2f}{12:>6.2f}         "
                          "{13:>2}{14:>2}\n")
         self.line  = format_string.format("ATOM",
@@ -169,7 +183,7 @@ class OrigamiHetatm:
     13 - 16       Atom           name          Atom name.
     17            Character      altLoc        Alternate location indicator.
     18 - 20       Residue name   resName       Residue name.
-    22            Character      chainID       Chain identifier.
+    21 - 22       Character      chainID       Chain identifier.
     23 - 26       Integer        resSeq        Residue sequence number.
     27            AChar          iCode         Code for insertion of residues.
     31 - 38       Real(8.3)      x             Orthogonal coordinates for X.
@@ -199,7 +213,7 @@ class OrigamiHetatm:
         self.color      = ''
 
     def write(self, file_handle):
-        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3} {5:1}{6:>4d}{7:1}   "
+        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3}{5:>2}{6:>4d}{7:1}   "
                          "{8:>8.3f}{9:>8.3f}{10:>8.3f}{11:>6.2f}{12:>6.2f}         "
                          "{13:>2}{14:>2}\n")
         self.line  = format_string.format("HETATM",

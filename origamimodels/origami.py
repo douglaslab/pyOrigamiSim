@@ -1273,17 +1273,19 @@ class Origami:
         self.CG3B_PDB.atoms = []
 
         # Initialize PDB start id
-        pdb_serial_id  = 1
-        pdb_chain_id   = 'A'
+        pdb_serial_id  =  1
+        pdb_chain_num  = -1
         for previous_nucleotide in self.null_nucleotides_list:
-            pdb_residue_id = 1
+            pdb_residue_id  = 1
+            pdb_chain_num  += 1
+
+            # Determine pdb chain id from chain num
+            div, rem = np.divmod(pdb_chain_num, 62)
+            pdb_chain_id = chr(ord('A')+div)+chr(ord('A')+rem)
+
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
-
-                # Get rigid body number and assign chain ID
-                rigid_body_num = current_nucleotide.rigid_body.rigid_body_num
-                pdb_chain_id   = chr(ord('A')+1+rigid_body_num)
 
                 # Create new residue
                 new_residue = PDB.OrigamiResidue()
