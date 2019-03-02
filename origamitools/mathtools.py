@@ -1,10 +1,70 @@
 import numpy as np
 import math
+import scipy.optimize
 
 
 # CONSTANTS
 INFINITY = 1E20
 
+
+def cylinder_func(x, coor3D, axis=None):
+    '''
+    Cylinder function
+    '''
+
+    Cx, Cy, Cz = x[1:4]
+    Wx, Wy     = x[4:]
+
+    # Derive Wz from rest of Wx and Wy
+    Wz = np.sqrt(1.0 - (Wx**2+Wy**2))
+
+    if axis is not None and len(axis) == 3:
+        Wx, Wy, Wz = axis
+
+    # Construct the arrays
+    W = np.array([Wx, Wy, Wz]) 
+    C = np.array([Cx, Cy, Cz])
+    
+    # Get the plane to project 
+    P = np.diag(np.ones(3)) - np.outer(W,W)
+
+    # Get difference matrix
+    diff3D = coor3D - C
+
+    # Get the radius**2
+    r2 = np.sum(diff3D*np.matmul(P, diff3D.T).T, axis=1)
+
+    return r2
+
+def err_cylinder_func(x, coor3D, axis):
+    '''
+    Cylinder error function
+    '''
+    return x[0]**2 - cylinder_func(x, coor3D, axis)
+
+def fit_cylinder_func(coor3D, axis=None, init_params=[8.4, 0.5, 0.0, 0.0, 0.0, 0.0]):
+    '''
+    Fit cylinder function
+    '''
+
+    cylinder_func(init_params, coor3D)
+    result = scipy.optimize.least_squares(err_cylinder_func, init_params, args=(coor3D, axis),
+                                          bounds=[(-np.inf, -np.inf, -np.inf, -np.inf, -1.0, -1.0),
+                                                  (np.inf, np.inf, np.inf, np.inf, 1.0, 1.0)])
+
+    # Parse the parameters
+    result_radius = result.x[0]
+    result_origin = result.x[1:4]
+    
+    # Determine the axis vector
+    Wx, Wy = result.x[4:]
+    Wz     = np.sqrt(1.0 - (Wx**2 + Wy**2))
+    result_axis = np.array([Wx, Wy, Wz])
+
+    if axis is not None and len(axis) == 3:
+        result_axis = axis.copy()
+
+    return result_radius, result_origin, result_axis
 
 def overestimate_sphere_radius(num_edges, edge_length):
     '''

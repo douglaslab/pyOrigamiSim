@@ -1261,6 +1261,20 @@ class Origami:
                 atom.y             = 10.0*current_nucleotide.coordinates[CG3B_name][1]
                 atom.z             = 10.0*current_nucleotide.coordinates[CG3B_name][2]
 
+    def prepare_full_PDB_particles(self):
+        '''
+        Prepare FULL ATOM PDB particles
+        '''
+        # Initialize PDB start id
+        for previous_nucleotide in self.null_nucleotides_list:
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+
     # Prepare variables for PDB export
     def prepare_CG3B_PDB_particles(self):
         '''
@@ -2648,6 +2662,11 @@ class Nucleotide:
 
         # CG3B simulation parameters
         self.CG3B_PDB_serialId            = {'base': None, 'phosphate': None}
+
+        # PDB variables
+        self.CG3B_PDB_resId               = None
+        self.CG3B_PDB_chainId             = None
+        self.CG3B_PDB_resName             = None
 
     def shrink_diameter(self, scale=0.9):
         '''
