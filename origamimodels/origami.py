@@ -86,6 +86,9 @@ class Origami:
         self.CG3B_PDB                     = None
         self.FULL_PDB                     = None
 
+        # Reference PDB structures
+        self.REF_PDB                      = {'DA': {'5Prime': None, 'Int': None, '3Prime': None},
+                                             'DT': {'5Prime': None, 'Int': None, '3Prime': None}}
 
     def set_soft_far_distance_cutoff(self, distance_cutoff=5.0):
         '''
@@ -1236,6 +1239,73 @@ class Origami:
 
         return {-1: rev_pts, 0: axis_pts, 1: fwd_pts}
 
+    def set_nucleotide_sequences(self):
+        '''
+        Set the DNA sequence for the nucleotides
+        '''
+        for previous_nucleotide in self.null_nucleotides_list:
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Get current nucleotide direction
+                current_direction = current_nucleotide.direction
+
+                # Set A for forward, T for reverse direction
+                if current_direction > 0:
+                    current_nucleotide.name = 'DA'
+                else:
+                    current_nucleotide.name = 'DT'
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+    def set_nucleotide_types(self):
+        '''
+        Set nucleotide types
+        '''
+        for previous_nucleotide in self.null_nucleotides_list:
+
+            # 1. Set 5prime type
+            if previous_nucleotide.next_nucleotide:
+                # Get current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Get current oligo
+                current_oligo = previous_nucleotide.next_nucleotide.oligo
+
+                # Check if circular
+                if current_oligo.isCircular():
+                    current_nucleotide.type = 'Int'
+                else:
+                    current_nucleotide.type = '5prime'
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+            # 2. Set internal types
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Set nucleotide type
+                current_nucleotide.type = 'Int'
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
+
+            # 3. Set 3prime type
+            if previous_nucleotide:
+
+                # Get oligo
+                current_oligo = previous_nucleotide.oligo
+
+                # Check if circular
+                if current_oligo.isCircular():
+                    previous_nucleotide.type = 'Int'
+                else:
+                    previous_nucleotide.type = '3prime'
+
     def export_PDB(self, fname):
         '''
         Export PDB for the current state
@@ -1261,19 +1331,21 @@ class Origami:
                 atom.y             = 10.0*current_nucleotide.coordinates[CG3B_name][1]
                 atom.z             = 10.0*current_nucleotide.coordinates[CG3B_name][2]
 
-    def prepare_full_PDB_particles(self):
+    def prepare_FULL_PDB_particles(self):
         '''
         Prepare FULL ATOM PDB particles
         '''
         # Initialize PDB start id
         for previous_nucleotide in self.null_nucleotides_list:
             while previous_nucleotide.next_nucleotide:
+                # Get current oligo
+                current_oligo = previous_nucleotide.next_nucleotide.oligo
+
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
-
 
     # Prepare variables for PDB export
     def prepare_CG3B_PDB_particles(self):
@@ -2205,6 +2277,9 @@ class Origami:
                 nucleotide.coordinates[particle_type] = np.array(RB_simulation_particle_positions[particle_id])
                 nucleotide.velocities[particle_type]  = np.array(RB_simulation_particle_velocities[particle_id])
 
+        # Update ref vectors
+        self.update_ref_vectors()
+
     def update_from_CG3B_simulation(self, output_gsd_file):
         '''
         Update particle coordinates from RB simulation snapshot
@@ -2244,6 +2319,25 @@ class Origami:
             for nucleotide in nucleotides:
                 nucleotide.coordinates[particle_type] = np.array(CG3B_simulation_particle_positions[particle_id])
                 nucleotide.velocities[particle_type]  = np.array(CG3B_simulation_particle_velocities[particle_id])
+
+        # Update ref vectors
+        self.update_ref_vectors()
+
+    def update_ref_vectors(self):
+        # Initialize PDB start id
+        for previous_nucleotide in self.null_nucleotides_list:
+            while previous_nucleotide.next_nucleotide:
+                # Get the current nucleotide
+                current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Update the base and axis vectors
+                if current_nucleotide.nucleotide_group.type == 'dsDNA' and current_nucleotide.direction > 0:
+                    current_nucleotide.nucleotide_group.update_ref_frames()
+                elif current_nucleotide.nucleotide_group.type == 'ssDNA':
+                    current_nucleotide.update_ref_frame()
+
+                # Update previous nucleotide
+                previous_nucleotide = current_nucleotide
 
 
 class NucleotideGroupSet:
@@ -2537,6 +2631,70 @@ class NucleotideGroup:
         # Insert list
         self.inserted_groups     = []
 
+        # Reference frame parameters
+        self.ref_axis_vec        = None
+
+    def set_origin_vecs(self):
+        '''
+        Set origin vectors
+        '''
+        if self.nucleotides[-1] is not None:
+            self.nucleotides[-1].set_origin_vec()
+
+        if self.nucleotides[+1] is not None:
+            self.nucleotides[+1].set_origin_vec()
+
+    def set_base_vecs(self):
+        '''
+        Set base vectors
+        '''
+        if self.nucleotides[+1]:
+            self.nucleotides[+1].set_base_vec()
+        if self.nucleotides[-1]:
+            self.nucleotides[-1].set_base_vec()
+
+    def set_axis_vecs(self):
+        '''
+        Set axis vector
+        '''
+        if self.type == 'dsDNA':
+            self.ref_axis_vec = mathtools.unit_vector(np.cross(self.nucleotides[+1].ref_base_vec,
+                                                               self.nucleotides[-1].ref_base_vec))
+            self.nucleotides[+1].ref_axis_vec =  self.ref_axis_vec
+            self.nucleotides[-1].ref_axis_vec = -self.ref_axis_vec
+        elif self.nucleotides[-1]:
+            self.nucleotides[-1].set_axis_vec()
+        elif self.nucleotides[+1]:
+            self.nucleotides[+1].set_axis_vec()
+
+    def set_ortho_vecs(self):
+        '''
+        Set orthogonal vectors
+        '''
+        if self.nucleotides[-1]:
+            self.nucleotides[-1].set_ortho_vec()
+        if self.nucleotides[+1]:
+            self.nucleotides[+1].set_ortho_vec()
+
+    def set_ref_frames(self):
+        '''
+        Set reference frames
+        '''
+        if self.nucleotides[-1]:
+            self.nucleotides[-1].set_ref_frame()
+        if self.nucleotides[+1]:
+            self.nucleotides[+1].set_ref_frame()
+
+    def update_ref_frames(self):
+        '''
+        Update ref frames
+        '''
+        self.set_base_vecs()
+        self.set_axis_vecs()
+        self.set_ortho_vecs()
+        self.set_ref_frames()
+        self.set_origin_vecs()
+
     def is_ssDNA(self):
         return self.type == 'ssDNA'
 
@@ -2629,6 +2787,8 @@ class Nucleotide:
         self.coordinates                  = {'base': None, 'phosphate': None}
         self.coordinates_preshift         = {'base': None, 'phosphate': None}
         self.velocities                   = {'base': np.array([0.0, 0.0, 0.0]), 'phosphate': np.array([0.0, 0.0, 0.0])}
+        self.type                         = None      # Nucleotide type (choices: Int, 5prime, 3prime)
+        self.name                         = None      # Nucleotide name (choices: DA, DT, DG, DC)
 
         # Base paired nucleotide within the same nucleotide group
         self.pair_nucleotide              = None
@@ -2667,6 +2827,70 @@ class Nucleotide:
         self.CG3B_PDB_resId               = None
         self.CG3B_PDB_chainId             = None
         self.CG3B_PDB_resName             = None
+
+        # Reference frame data structures
+        self.ref_axis_vec  = None
+        self.ref_base_vec  = None
+        self.ref_ortho_vec = None
+        self.origin_vec    = None
+        self.ref_frame     = None
+
+        # Phosphate vectors
+        self.next_phosphate_vec = np.zeros(3)
+        self.prev_phosphate_vec = np.zeros(3)
+        self.avg_phosphate_vec  = np.zeros(3)
+
+    def update_ref_frame(self):
+        '''
+        Update ref frame
+        '''
+        self.set_base_vec()
+        self.set_axis_vec()
+        self.set_ortho_vec()
+        self.set_ref_frame()
+        self.set_origin_vec()
+
+    def set_origin_vec(self):
+        '''
+        Set origin vec
+        '''
+        self.origin_vec = self.coordinates['base']
+
+    def set_axis_vec(self):
+        '''
+        Set axis vector
+        '''
+        self.set_phosphate_vecs()
+        self.ref_axis_vec = np.cross(self.ref_base_vec, self.avg_phosphate_vec)
+        self.ref_axis_vec = np.cross(self.ref_axis_vec, self.ref_base_vec)
+        self.ref_axis_vec = mathtools.unit_vector(self.ref_axis_vec)
+
+    def set_ortho_vec(self):
+        '''
+        Set ortohgonal vector
+        '''
+        self.ref_ortho_vec = mathtools.unit_vector(np.cross(self.ref_axis_vec, self.ref_base_vec))
+
+    def set_ref_frame(self):
+        '''
+        Set reference frame
+        '''
+        self.ref_frame = np.vstack((self.ref_axis_vec, self.ref_base_vec, self.ref_ortho_vec))
+
+    def set_phosphate_vecs(self):
+        if self.next_nucleotide is not None and self.next_nucleotide.coordinates['phosphate'] is not None:
+            self.next_phosphate_vec = self.next_nucleotide.coordinates['phosphate'] - self.coordinates['phosphate']
+        if self.prev_nucleotide is not None and self.prev_nucleotide.coordinates['phosphate'] is not None:
+            self.prev_phosphate_vec = self.coordinates['phosphate'] - self.prev_nucleotide.coordinates['phosphate']
+
+        # Set average phosphate vec
+        self.avg_phosphate_vec = self.next_phosphate_vec + self.prev_phosphate_vec
+
+    def set_base_vec(self):
+        '''
+        Create reference frame
+        '''
+        self.ref_base_vec = mathtools.unit_vector(self.coordinates['phosphate'] - self.coordinates['base'])
 
     def shrink_diameter(self, scale=0.9):
         '''

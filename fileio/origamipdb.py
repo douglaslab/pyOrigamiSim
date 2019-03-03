@@ -7,7 +7,7 @@
 
 import os
 import pandas as pd
-import numpy  as np
+import numpy as np
 
 import origamitools.mathtools as mathtools
 
@@ -27,20 +27,20 @@ class OrigamiPDB:
         self.bonds_df = None
 
         # Data column names
-        self.column_names   = ['type', 'serial', 'name', 'altLoc', 'resName', 'chainID', 'resSeq', 'iCode',
-                               'x', 'y', 'z', 'occupancy', 'tempFactor', 'element', 'charge']
-        self.column_formats = ['U6', 'i4', 'U4', 'U1', 'U3', 'U2', 'i4', 'U1', 'f4', 'f4', 'f4', 'f4', 'f4',
-                               'U2', 'U2']
-        self.column_dtype   = np.dtype({'formats':self.column_formats,
-                                        'names':self.column_names})
-        self.write_formatter= "%-6s%5d %4s%1s%3s%2s%4d%1s   %8.3f%8.3f%8.3f%6.2f%6.2f         %2s%2s"
+        self.column_names    = ['type', 'serial', 'name', 'altLoc', 'resName', 'chainID', 'resSeq', 'iCode',
+                                'x', 'y', 'z', 'occupancy', 'tempFactor', 'element', 'charge']
+        self.column_formats  = ['U6', 'i4', 'U4', 'U1', 'U3', 'U2', 'i4', 'U1', 'f4', 'f4', 'f4', 'f4', 'f4',
+                                'U2', 'U2']
+        self.column_dtype    = np.dtype({'formats': self.column_formats,
+                                        'names': self.column_names})
+        self.write_formatter = "%-6s%5d %4s%1s%3s%2s%4d%1s   %8.3f%8.3f%8.3f%6.2f%6.2f         %2s%2s"
 
         # Read file
         if fname is not None and os.path.isfile(fname):
             self.read_pdb(fname)
             self.create_data_frames()
         elif dataframe is not None:
-            self.set_atoms_data(data)
+            self.set_atoms_data(dataframe)
 
     def append(self, other):
         '''
@@ -70,7 +70,7 @@ class OrigamiPDB:
         if chainID is not None:
             selected    = selected_df['chainID'] == chainID 
             selected_df = selected_df.loc[selected, :]
-        
+
         return selected_df.copy()
 
     def select_by_aname(self, chainID=None, resSeq=None, name=None):
@@ -101,7 +101,7 @@ class OrigamiPDB:
             data.append(atom.get_columns())
 
         data = np.array(data, dtype=self.column_dtype)
-        
+
         # Create atoms data frame
         self.atoms_df = pd.DataFrame(data, columns=self.column_names)
 
@@ -224,7 +224,7 @@ class RefDNA(OrigamiPDB):
         self.atoms_df['orthox'] = float(0.0)
         self.atoms_df['orthoy'] = float(0.0)
         self.atoms_df['orthoz'] = float(0.0)
-    
+
     def determine_vecs(self):
         '''
         Determine base and ortho vecs for the residues
@@ -234,39 +234,60 @@ class RefDNA(OrigamiPDB):
         # Iterate over the rows
         for atom_index, atom_row in selected_df.iterrows():
             xyz      = atom_row[['x', 'y', 'z']]
-            xyz_norm = mathtools.unit_vector(np.array(xyz.tolist())) 
+            xyz_norm = mathtools.unit_vector(np.array(xyz.tolist()))
             chainID  = atom_row['chainID']
             resSeq   = atom_row['resSeq']
 
-            # Select the relevant 
+            # Select the relevant
             selected = (self.atoms_df['chainID'] == chainID) & (self.atoms_df['resSeq'] == resSeq)
 
-            # Assign base vec 
-            self.atoms_df.loc[selected,['basex','basey', 'basez']] = xyz_norm
+            # Assign base vec
+            self.atoms_df.loc[selected, ['basex', 'basey', 'basez']] = xyz_norm
 
             # Assign ortho vec
-            self.atoms_df.loc[selected, ['orthox', 'orthoy', 'orthoz']] = np.cross(self.axis_vec, xyz_norm)
+            self.atoms_df.loc[selected, ['orthox', 'orthoy', 'orthoz']] = mathtools.unit_vector(np.cross(self.axis_vec, xyz_norm))
 
-    def get_5prime(self):
+    def get_5prime_df(self):
         '''
         Get the 5prime nucleotide
         '''
         selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 1
         return self.atoms_df.loc[selected, :].copy()
 
-    def get_int(self):
+    def get_Int_df(self):
         '''
         Get internal nucleotide
         '''
         selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 2
         return self.atoms_df.loc[selected, :].copy()
 
-    def get_3prime(self):
+    def get_3prime_df(self):
         '''
         Get the 5prime nucleotide
         '''
         selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 3
         return self.atoms_df.loc[selected, :].copy()
+
+    def set_5prime_df(self):
+        '''
+        Set the 5prime nucleotide
+        '''
+        selected       = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 1
+        self.Fprime_df = self.atoms_df.loc[selected, :].copy()
+
+    def set_Int_df(self):
+        '''
+        Set internal nucleotide
+        '''
+        selected    = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 2
+        self.Int_df = self.atoms_df.loc[selected, :].copy()
+
+    def set_3prime_df(self):
+        '''
+        Set the 5prime nucleotide
+        '''
+        selected       = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 3
+        self.Tprime_df = self.atoms_df.loc[selected, :].copy()
 
 
 class OrigamiModel:
@@ -387,27 +408,27 @@ class OrigamiAtom:
                 self.charge)
 
     def read(self, line):
-      '''
-      Read a single ATOM line from a file handle
-      '''
-      # Convert the line to 80 char lenght string
-      pdb_line = '{:<80}'.format(line)
-      if pdb_line[:4] == 'ATOM' or pdb_line[:6] == 'HETATM':
-        self.type      = pdb_line[:6].strip()
-        self.serial    = int(pdb_line[6:11])
-        self.name      = pdb_line[12:16].strip()
-        self.altLoc    = pdb_line[16]
-        self.resName   = pdb_line[17:20].strip()
-        self.chainID   = pdb_line[20:22].strip()
-        self.resSeq    = int(pdb_line[22:26])
-        self.iCode     = pdb_line[26]
-        self.x         = float(pdb_line[30:38])
-        self.y         = float(pdb_line[38:46])
-        self.z         = float(pdb_line[46:54])
-        self.occupancy = float(pdb_line[54:60])
-        self.tempFactor= float(pdb_line[60:66])
-        self.element   = pdb_line[76:78]
-        self.charge    = pdb_line[78:80]
+        '''
+        Read a single ATOM line from a file handle
+        '''
+        # Convert the line to 80 char lenght string
+        pdb_line = '{:<80}'.format(line)
+        if pdb_line[:4] == 'ATOM' or pdb_line[:6] == 'HETATM':
+            self.type      = pdb_line[:6].strip()
+            self.serial    = int(pdb_line[6:11])
+            self.name      = pdb_line[12:16].strip()
+            self.altLoc    = pdb_line[16]
+            self.resName   = pdb_line[17:20].strip()
+            self.chainID   = pdb_line[20:22].strip()
+            self.resSeq    = int(pdb_line[22:26])
+            self.iCode     = pdb_line[26]
+            self.x         = float(pdb_line[30:38])
+            self.y         = float(pdb_line[38:46])
+            self.z         = float(pdb_line[46:54])
+            self.occupancy = float(pdb_line[54:60])
+            self.tempFactor= float(pdb_line[60:66])
+            self.element   = pdb_line[76:78]
+            self.charge    = pdb_line[78:80]
 
     def write(self, file_handle):
         format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3}{5:>2}{6:>4d}{7:1}   "

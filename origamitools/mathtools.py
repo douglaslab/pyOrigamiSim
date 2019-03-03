@@ -22,10 +22,10 @@ def cylinder_func(x, coor3D, axis=None):
         Wx, Wy, Wz = axis
 
     # Construct the arrays
-    W = np.array([Wx, Wy, Wz]) 
+    W = np.array([Wx, Wy, Wz])
     C = np.array([Cx, Cy, Cz])
-    
-    # Get the plane to project 
+
+    # Get the plane to project
     P = np.diag(np.ones(3)) - np.outer(W,W)
 
     # Get difference matrix
@@ -36,11 +36,13 @@ def cylinder_func(x, coor3D, axis=None):
 
     return r2
 
+
 def err_cylinder_func(x, coor3D, axis):
     '''
     Cylinder error function
     '''
     return x[0]**2 - cylinder_func(x, coor3D, axis)
+
 
 def fit_cylinder_func(coor3D, axis=None, init_params=[8.4, 0.5, 0.0, 0.0, 0.0, 0.0]):
     '''
@@ -55,7 +57,7 @@ def fit_cylinder_func(coor3D, axis=None, init_params=[8.4, 0.5, 0.0, 0.0, 0.0, 0
     # Parse the parameters
     result_radius = result.x[0]
     result_origin = result.x[1:4]
-    
+
     # Determine the axis vector
     Wx, Wy = result.x[4:]
     Wz     = np.sqrt(1.0 - (Wx**2 + Wy**2))
@@ -65,6 +67,14 @@ def fit_cylinder_func(coor3D, axis=None, init_params=[8.4, 0.5, 0.0, 0.0, 0.0, 0
         result_axis = axis.copy()
 
     return result_radius, result_origin, result_axis
+
+
+def get_rot_matrix(frame1, frame2):
+    '''
+    Get rotation matrix for transformation from frame1 to frame2
+    '''
+    return np.matmul(frame1, frame2.T)
+
 
 def overestimate_sphere_radius(num_edges, edge_length):
     '''

@@ -163,6 +163,8 @@ def main():
     new_origami.find_central_ssDNA_nucleotides(include_all=False, max_bodies=1)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
+    new_origami.set_nucleotide_sequences()
+    new_origami.set_nucleotide_types()
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
