@@ -63,6 +63,10 @@ class OrigamiPDB:
 
         self.atoms_df['serial'] = np.arange(num_rows)+1
 
+        # Dont allow serial number higher than 99999
+        selected = self.atoms_df['serial'] > 99999
+        self.atoms_df.loc[selected, 'serial'] = 99999
+
     def append(self, other):
         '''
         Append data
