@@ -73,6 +73,8 @@ def main():
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
     parser.add_argument("-config",   "--config", type=str,   help="YAML format config file", default='')
+    parser.add_argument("-fullatom", "--fullatom",  action='store_true',
+                        help="Export full atom pdb")
 
     args = parser.parse_args()
 
@@ -105,7 +107,8 @@ def main():
                  'restartcg':   args.restartcg,
                  'noncircular': args.noncircular,
                  'rbport':      args.rbport,
-                 'cgport':      args.cgport
+                 'cgport':      args.cgport,
+                 'fullatom':    args.fullatom
                  }
 
     # Read config file
@@ -215,8 +218,11 @@ def main():
     new_origami.prepare_RB_harmonic_bonds()
     new_origami.prepare_RB_dummy_bonds()
     new_origami.prepare_RB_special_bonds()
-    new_origami.update_ref_vectors()
     new_origami.prepare_CG3B_PDB_particles()
+
+    # If full atom option is ON
+    if args_dict['fullatom']:
+        new_origami.prepare_FULL_PDB_particles()
 
     # Check the topology of the interbody bonds
     # new_origami.check_interbody_connections()
@@ -265,7 +271,10 @@ def main():
 
         # Export init PDB
         new_origami.export_CG3B_PDB(RB_init_pdb)
-        new_origami.export_FULL_PDB(RB_init_full_pdb)
+
+        # Full atom export
+        if args_dict['fullatom']:
+            new_origami.export_FULL_PDB(RB_init_full_pdb)
 
         # Set IMD
         if args_dict['vmd']:
@@ -332,7 +341,11 @@ def main():
     # Export final PDB
     new_origami.update_CG3B_PDB_particles()
     new_origami.export_CG3B_PDB(RB_final_pdb)
-    new_origami.export_FULL_PDB(RB_final_full_pdb)
+
+    # Full atom option
+    if args_dict['fullatom']:
+        new_origami.update_FULL_PDB_particles()
+        new_origami.export_FULL_PDB(RB_final_full_pdb)
 
     # Prepare for CG3B simulation
     new_origami.prepare_CG3B_particles()
@@ -351,8 +364,10 @@ def main():
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
     CG3B_simulation.set_backup_gsd(CG3B_backup_filename)
     CG3B_simulation.set_CG3B_pdb_file(CG3B_final_pdb)
-    CG3B_simulation.set_FULL_pdb_file(CG3B_final_full_pdb)
     CG3B_simulation.set_temperature(args_dict['cgtemp'])
+    # Full atom option
+    if args_dict['fullatom']:
+        CG3B_simulation.set_FULL_pdb_file(CG3B_final_full_pdb)
 
     # Check if the restart or init file exists
     if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
@@ -371,7 +386,11 @@ def main():
     new_origami.update_from_CG3B_simulation(CG3B_init_gsd)
     new_origami.update_CG3B_PDB_particles()
     new_origami.export_CG3B_PDB(CG3B_init_pdb)
-    new_origami.export_FULL_PDB(CG3B_init_full_pdb)
+
+    # Full atom option
+    if args_dict['fullatom']:
+        new_origami.update_FULL_PDB_particles()
+        new_origami.export_FULL_PDB(CG3B_init_full_pdb)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()

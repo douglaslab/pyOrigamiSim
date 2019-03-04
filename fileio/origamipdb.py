@@ -162,11 +162,11 @@ class OrigamiPDB:
         else:
             return False
 
-    def read_pdb(self, fname):
+    def read_pdb(self, fname, heavy_only=True):
         '''
         Read pdb
         '''
-        f = open(fname,'r')
+        f = open(fname, 'r')
         lines = f.readlines()
         f.close()
 
@@ -178,7 +178,10 @@ class OrigamiPDB:
             if self.is_line_atom(line) or self.is_line_hetatm(line):
                 new_atom = OrigamiAtom()
                 new_atom.read(line)
-                self.atoms.append(new_atom)
+                if heavy_only and new_atom.is_heavy():
+                    self.atoms.append(new_atom)
+                elif not heavy_only:
+                    self.atoms.append(new_atom)
 
 
 class RefDNA(OrigamiPDB):
@@ -188,8 +191,8 @@ class RefDNA(OrigamiPDB):
     def __init__(self, fname=None, chainID=None, resSeq=None):
         super().__init__(fname)
 
-        self.axis_vec = np.array([0, 0, 1],dtype=np.float)
-        self.origin   = np.array([0, 0, 0],dtype=np.float)
+        self.axis_vec = np.array([0, 0, 1], dtype=np.float)
+        self.origin   = np.array([0, 0, 0], dtype=np.float)
         self.radius   = None
 
         # Pivot atom name
@@ -447,6 +450,15 @@ class OrigamiAtom:
         self.color      = ''
 
         self.nucleotide = None
+
+    def is_heavy(self):
+        '''
+        Check if it is a heavy atom
+        '''
+        if 'H' in self.name:
+            return False
+        else:
+            return True
 
     def get_columns(self):
         '''
