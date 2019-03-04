@@ -1377,6 +1377,9 @@ class Origami:
                     current_residue.atoms_df    = ref_residue.transform_xyz(current_nucleotide.transform_M,
                                                                             current_nucleotide.origin_vec)
 
+                    # Set atom props
+                    current_residue.set_atom_props()
+
                     # Update previous nucleotide
                     previous_nucleotide = current_nucleotide
 

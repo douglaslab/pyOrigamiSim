@@ -348,7 +348,7 @@ class OrigamiResidue:
         self.atoms_df   = None
         self.resSeq     = ''
         self.resName    = ''
-        self.chainId    = None
+        self.chainID    = None
         self.nucleotide = None
         self.ref_frame  = None
         self.axis_vec   = None
