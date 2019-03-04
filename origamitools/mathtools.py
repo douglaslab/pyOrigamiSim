@@ -73,7 +73,7 @@ def get_rot_matrix(frame1, frame2):
     '''
     Get rotation matrix for transformation from frame1 to frame2
     '''
-    return np.matmul(frame1, frame2.T)
+    return np.matmul(frame1.T, frame2)
 
 
 def overestimate_sphere_radius(num_edges, edge_length):
@@ -163,7 +163,7 @@ def unit_vector(vec):
     '''
     Calculate unit vector
     '''
-    return vec/vector_length(vec)
+    return np.array(vec)/vector_length(np.array(vec))
 
 
 def dist_to_vec(points, vec_start_point, vec_end_point):
@@ -216,7 +216,7 @@ def vector_length(vector):
     '''
     Vector length
     '''
-    return np.sqrt(vector.dot(vector))
+    return np.sqrt(np.inner(vector, vector))
 
 
 def moment_inertia(coordinates):

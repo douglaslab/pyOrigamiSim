@@ -14,9 +14,9 @@ from shutil import copyfile
 
 import origamitools.mathtools as mathtools
 import fileio.origamipdb as PDB
+from fileio.origamipdb import REFAAA, REFTTT, REFCCC, REFGGG
 
 from origamisimulations.simulations import RigidBodySimulation, CG3BodySimulation
-
 
 class Origami:
     '''
@@ -87,8 +87,8 @@ class Origami:
         self.FULL_PDB                     = None
 
         # Reference PDB structures
-        self.REF_PDB                      = {'DA': {'5Prime': None, 'Int': None, '3Prime': None},
-                                             'DT': {'5Prime': None, 'Int': None, '3Prime': None}}
+        self.REF_RES                      = {'DA': {'5prime': REFAAA.Fprime_res, 'Int': REFAAA.Int_res, '3prime': REFAAA.Tprime_res},
+                                             'DT': {'5prime': REFTTT.Fprime_res, 'Int': REFTTT.Int_res, '3prime': REFTTT.Tprime_res}}
 
     def set_soft_far_distance_cutoff(self, distance_cutoff=5.0):
         '''
@@ -1306,7 +1306,7 @@ class Origami:
                 else:
                     previous_nucleotide.type = '3prime'
 
-    def export_PDB(self, fname):
+    def export_CG3B_PDB(self, fname):
         '''
         Export PDB for the current state
         '''
@@ -1314,6 +1314,14 @@ class Origami:
         self.CG3B_PDB.write_atoms(f)
         self.CG3B_PDB.write_bonds(f)
         f.close()
+
+    def export_FULL_PDB(self, fname):
+        '''
+        Export PDB for the current state
+        '''
+        self.FULL_PDB.residues_to_data_frame()
+        self.FULL_PDB.reset_serialId()
+        self.FULL_PDB.write_atoms_df(fname)
 
     def update_CG3B_PDB_particles(self):
         '''
@@ -1331,18 +1339,38 @@ class Origami:
                 atom.y             = 10.0*current_nucleotide.coordinates[CG3B_name][1]
                 atom.z             = 10.0*current_nucleotide.coordinates[CG3B_name][2]
 
-    def prepare_FULL_PDB_particles(self):
-        '''
-        Prepare FULL ATOM PDB particles
-        '''
-        # Initialize PDB start id
-        for previous_nucleotide in self.null_nucleotides_list:
-            while previous_nucleotide.next_nucleotide:
-                # Get current oligo
-                current_oligo = previous_nucleotide.next_nucleotide.oligo
+            # Update full atom pdb coordinates
+            self.update_FULL_PDB_particles()
 
+    def update_FULL_PDB_particles(self):
+        '''
+        Update FULL atom pdb
+        '''
+        # Update reference vectors and frames
+        self.update_ref_vectors()
+
+        # Now update the coordinates
+        for previous_nucleotide in self.null_nucleotides_list:
+
+            while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Get current residue
+                current_residue = current_nucleotide.residue
+
+                # Get reference residue
+                ref_residue = current_nucleotide.ref_residue
+
+                # Get reference frame from reference residue
+                ref_frame = ref_residue.get_ref_frame()
+
+                # Set transform matrix for the nucleotide
+                current_nucleotide.set_transform_M(ref_frame)
+
+                # Set new coordinates
+                current_residue.atoms_df    = ref_residue.transform_xyz(current_nucleotide.transform_M,
+                                                                        current_nucleotide.origin_vec)
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -1352,11 +1380,13 @@ class Origami:
         '''
         Prepare CG3B PDB particles
         '''
-        # Create PDB object
+        # Create PDB objects
         self.CG3B_PDB = PDB.OrigamiPDB()
+        self.FULL_PDB = PDB.OrigamiPDB()
 
         # Initialize the atoms list
-        self.CG3B_PDB.atoms = []
+        self.CG3B_PDB.atoms    = []
+        self.FULL_PDB.residues = []
 
         # Initialize PDB start id
         pdb_serial_id  =  1
@@ -1373,11 +1403,32 @@ class Origami:
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
 
+                # Get reference residue
+                ref_residue = self.REF_RES[current_nucleotide.name][current_nucleotide.type]
+
+                # Get reference frame from reference residue
+                ref_frame = ref_residue.get_ref_frame()
+
+                # Set transform matrix for the nucleotide
+                current_nucleotide.set_transform_M(ref_frame)
+
                 # Create new residue
                 new_residue = PDB.OrigamiResidue()
-                new_residue.resName    = ' DA'
-                new_residue.resSeq     = pdb_residue_id
-                new_residue.nucleotide = current_nucleotide
+                new_residue.resName     = current_nucleotide.name
+                new_residue.type        = current_nucleotide.type
+                new_residue.resSeq      = pdb_residue_id
+                new_residue.chainID     = pdb_chain_id
+                new_residue.nucleotide  = current_nucleotide
+                new_residue.atoms_df    = ref_residue.transform_xyz(current_nucleotide.transform_M,
+                                                                    current_nucleotide.origin_vec)
+                # Set atom props from residue values
+                new_residue.set_atom_props()
+
+                # Assign new residue to nucleotide
+                current_nucleotide.residue     = new_residue
+                current_nucleotide.ref_residue = ref_residue
+
+                self.FULL_PDB.residues.append(new_residue)
 
                 # Assign serial ids
                 current_nucleotide.CG3B_PDB_serialId["phosphate"] = pdb_serial_id
@@ -1387,9 +1438,9 @@ class Origami:
                 # Create two atoms
                 new_phosphate = PDB.OrigamiAtom()
                 new_phosphate.CG3B_name  = "phosphate"
-                new_phosphate.name       = ' P'
+                new_phosphate.name       = 'P'
                 new_phosphate.serial     = current_nucleotide.CG3B_PDB_serialId["phosphate"]
-                new_phosphate.resName    = ' DA'
+                new_phosphate.resName    = current_nucleotide.name
                 new_phosphate.chainID    = pdb_chain_id
                 new_phosphate.resSeq     = pdb_residue_id
                 new_phosphate.x          = 10.0*current_nucleotide.coordinates["phosphate"][0]
@@ -1400,9 +1451,9 @@ class Origami:
 
                 new_base = PDB.OrigamiAtom()
                 new_base.CG3B_name  = "base"
-                new_base.name       = ' B'
+                new_base.name       = 'B'
                 new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
-                new_base.resName    = ' DA'
+                new_base.resName    = current_nucleotide.name
                 new_base.chainID    = pdb_chain_id
                 new_base.resSeq     = pdb_residue_id
                 new_base.x          = 10.0*current_nucleotide.coordinates["base"][0]
@@ -2834,6 +2885,7 @@ class Nucleotide:
         self.ref_ortho_vec = None
         self.origin_vec    = None
         self.ref_frame     = None
+        self.transform_M   = None
 
         # Phosphate vectors
         self.next_phosphate_vec = np.zeros(3)
@@ -2854,7 +2906,7 @@ class Nucleotide:
         '''
         Set origin vec
         '''
-        self.origin_vec = self.coordinates['base']
+        self.origin_vec = 10.0*self.coordinates['base']
 
     def set_axis_vec(self):
         '''
@@ -2877,20 +2929,26 @@ class Nucleotide:
         '''
         self.ref_frame = np.vstack((self.ref_axis_vec, self.ref_base_vec, self.ref_ortho_vec))
 
+    def set_transform_M(self, init_frame):
+        '''
+        Set Transform M
+        '''
+        self.transform_M = mathtools.get_rot_matrix(init_frame, self.ref_frame)
+
     def set_phosphate_vecs(self):
         if self.next_nucleotide is not None and self.next_nucleotide.coordinates['phosphate'] is not None:
-            self.next_phosphate_vec = self.next_nucleotide.coordinates['phosphate'] - self.coordinates['phosphate']
+            self.next_phosphate_vec = 10.0*(self.next_nucleotide.coordinates['phosphate'] - self.coordinates['phosphate'])
         if self.prev_nucleotide is not None and self.prev_nucleotide.coordinates['phosphate'] is not None:
-            self.prev_phosphate_vec = self.coordinates['phosphate'] - self.prev_nucleotide.coordinates['phosphate']
+            self.prev_phosphate_vec = 10.0*(self.coordinates['phosphate'] - self.prev_nucleotide.coordinates['phosphate'])
 
         # Set average phosphate vec
-        self.avg_phosphate_vec = self.next_phosphate_vec + self.prev_phosphate_vec
+        self.avg_phosphate_vec = mathtools.unit_vector(self.next_phosphate_vec + self.prev_phosphate_vec)
 
     def set_base_vec(self):
         '''
         Create reference frame
         '''
-        self.ref_base_vec = mathtools.unit_vector(self.coordinates['phosphate'] - self.coordinates['base'])
+        self.ref_base_vec = mathtools.unit_vector(10.0*self.coordinates['phosphate'] - 10.0*self.coordinates['base'])
 
     def shrink_diameter(self, scale=0.9):
         '''

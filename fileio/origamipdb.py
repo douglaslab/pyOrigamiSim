@@ -38,9 +38,17 @@ class OrigamiPDB:
         # Read file
         if fname is not None and os.path.isfile(fname):
             self.read_pdb(fname)
-            self.create_data_frames()
+            self.atoms_to_data_frame()
         elif dataframe is not None:
             self.set_atoms_data(dataframe)
+
+    def reset_serialId(self):
+        '''
+        Reset serial Id
+        '''
+        num_rows = self.atoms_df.shape[0]
+
+        self.atoms_df['serial'] = np.arange(num_rows)+1
 
     def append(self, other):
         '''
@@ -68,7 +76,7 @@ class OrigamiPDB:
         '''
         selected_df = self.atoms_df.copy()
         if chainID is not None:
-            selected    = selected_df['chainID'] == chainID 
+            selected    = selected_df['chainID'] == chainID
             selected_df = selected_df.loc[selected, :]
 
         return selected_df.copy()
@@ -92,9 +100,9 @@ class OrigamiPDB:
         '''
         self.atoms_df = data.copy()
 
-    def create_data_frames(self):
+    def atoms_to_data_frame(self):
         '''
-        Create data frames
+        Create data frame from atoms
         '''
         data = []
         for atom in self.atoms:
@@ -104,6 +112,16 @@ class OrigamiPDB:
 
         # Create atoms data frame
         self.atoms_df = pd.DataFrame(data, columns=self.column_names)
+
+    def residues_to_data_frame(self):
+        '''
+        Create data frame from residues
+        '''
+        data = []
+        for residue in self.residues:
+            data.append(residue.atoms_df)
+
+        self.atoms_df = pd.concat(data)
 
     def write_atoms(self, file_handle):
         '''
@@ -178,7 +196,7 @@ class RefDNA(OrigamiPDB):
         self.pivot_name = "C3'"
 
         # Complementary reference
-        self.comp_ref   = None 
+        self.comp_ref   = None
 
     def fit_cylinder(self, axis=[0, 0, 1]):
         '''
@@ -201,8 +219,7 @@ class RefDNA(OrigamiPDB):
         '''
         self.fit_cylinder()
         self.center_atoms()
-        self.initialize_vecs()
-        self.determine_vecs()
+        self.set_all_residues()
 
     def center_atoms(self):
         '''
@@ -213,81 +230,53 @@ class RefDNA(OrigamiPDB):
         # Reset origin
         self.origin = np.zeros(3)
 
-    def initialize_vecs(self):
+    def set_all_residues(self):
         '''
-        Initialize vectors
+        Set reference frame for all
         '''
-        self.atoms_df['basex'] = float(0.0)
-        self.atoms_df['basey'] = float(0.0)
-        self.atoms_df['basez'] = float(0.0)
+        self.set_5prime_res()
+        self.set_Int_res()
+        self.set_3prime_res()
 
-        self.atoms_df['orthox'] = float(0.0)
-        self.atoms_df['orthoy'] = float(0.0)
-        self.atoms_df['orthoz'] = float(0.0)
-
-    def determine_vecs(self):
+    def create_new_residue(self, chainID, resSeq):
         '''
-        Determine base and ortho vecs for the residues
+        Create new residue
         '''
-        selected_df = self.select_by_aname(name=self.pivot_name)
+        new_residue   = OrigamiResidue()
 
-        # Iterate over the rows
-        for atom_index, atom_row in selected_df.iterrows():
-            xyz      = atom_row[['x', 'y', 'z']]
-            xyz_norm = mathtools.unit_vector(np.array(xyz.tolist()))
-            chainID  = atom_row['chainID']
-            resSeq   = atom_row['resSeq']
+        # Set atoms data frame
+        selected_rows        = (self.atoms_df['chainID'] == chainID) & (self.atoms_df['resSeq'] == resSeq)
+        new_residue.atoms_df = self.atoms_df.loc[selected_rows,:].copy()
 
-            # Select the relevant
-            selected = (self.atoms_df['chainID'] == chainID) & (self.atoms_df['resSeq'] == resSeq)
+        # Set the vectors
+        selected_row = (self.atoms_df['chainID'] == chainID) & (self.atoms_df['resSeq'] == resSeq) & (self.atoms_df['name'] == self.pivot_name) 
 
-            # Assign base vec
-            self.atoms_df.loc[selected, ['basex', 'basey', 'basez']] = xyz_norm
+        new_residue.axis_vec  = self.axis_vec
+        new_residue.base_vec  = mathtools.unit_vector(self.atoms_df.loc[selected_row,['x', 'y', 'z']].values.tolist())
+        new_residue.ortho_vec = mathtools.unit_vector((np.cross(new_residue.axis_vec, new_residue.base_vec))) 
 
-            # Assign ortho vec
-            self.atoms_df.loc[selected, ['orthox', 'orthoy', 'orthoz']] = mathtools.unit_vector(np.cross(self.axis_vec, xyz_norm))
+        # Set reference frame
+        new_residue.ref_frame = np.vstack((new_residue.axis_vec, new_residue.base_vec, new_residue.ortho_vec))
 
-    def get_5prime_df(self):
-        '''
-        Get the 5prime nucleotide
-        '''
-        selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 1
-        return self.atoms_df.loc[selected, :].copy()
+        return new_residue
 
-    def get_Int_df(self):
-        '''
-        Get internal nucleotide
-        '''
-        selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 2
-        return self.atoms_df.loc[selected, :].copy()
-
-    def get_3prime_df(self):
-        '''
-        Get the 5prime nucleotide
-        '''
-        selected = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 3
-        return self.atoms_df.loc[selected, :].copy()
-
-    def set_5prime_df(self):
+    def set_5prime_res(self):
         '''
         Set the 5prime nucleotide
         '''
-        selected       = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 1
-        self.Fprime_df = self.atoms_df.loc[selected, :].copy()
+        self.Fprime_res = self.create_new_residue(chainID='S', resSeq=1)
 
-    def set_Int_df(self):
+    def set_Int_res(self):
         '''
         Set internal nucleotide
         '''
-        selected    = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 2
-        self.Int_df = self.atoms_df.loc[selected, :].copy()
+        self.Int_res = self.create_new_residue(chainID='S', resSeq=2)
 
-    def set_3prime_df(self):
+    def set_3prime_res(self):
         '''
         Set the 5prime nucleotide
         '''
-        selected       = self.atoms_df['chainID'] == 'S' & self.atms_df['resSeq'] == 3
-        self.Tprime_df = self.atoms_df.loc[selected, :].copy()
+        self.Tprime_res = self.create_new_residue(chainID='S', resSeq=3)
 
 
 class OrigamiModel:
@@ -353,9 +342,69 @@ class OrigamiResidue:
     '''
     def __init__(self):
         self.atoms      = {}
+        self.atoms_df   = None
         self.resSeq     = ''
         self.resName    = ''
+        self.chainId    = None
         self.nucleotide = None
+        self.ref_frame  = None
+        self.axis_vec   = None
+        self.base_vec   = None
+        self.ortho_vec  = None
+        self.origin     = None
+
+    def set_atom_props(self):
+        '''
+        Set atom props from residue values
+        '''
+        if self.chainID is not None:
+            self.atoms_df['chainID'] = self.chainID
+
+        if self.resSeq is not None:
+            self.atoms_df['resSeq'] = self.resSeq
+
+        if self.resName is not None:
+            self.atoms_df['resName'] = self.resName
+
+    def get_atoms_df(self):
+        '''
+        Get atoms df
+        '''
+        return self.atoms_df.copy()
+
+    def get_ref_frame(self):
+        '''
+        Get ref frame
+        '''
+        return self.ref_frame
+
+    def rotate_xyz(self, M):
+        '''
+        Transform xyz
+        '''
+        copy_atoms_df = self.atoms_df.copy()
+        copy_atoms_df[['x', 'y', 'z']] = np.matmul(copy_atoms_df[['x', 'y', 'z']], M)
+
+        return copy_atoms_df
+
+    def transform_xyz(self, M, vec):
+        '''
+        Transfrom xyz
+        '''
+        copy_atoms_df = self.atoms_df.copy()
+        copy_atoms_df[['x', 'y', 'z']]  = np.matmul(copy_atoms_df[['x', 'y', 'z']], M)
+        copy_atoms_df[['x', 'y', 'z']] += vec
+
+        return copy_atoms_df
+
+    def translate_xyz(self, vec):
+        '''
+        Translate residues
+        '''
+        copy_atoms_df = self.atoms_df.copy()
+        copy_atoms_df[['x', 'y', 'z']] += vec
+
+        return copy_atoms_df
 
 
 class OrigamiAtom:

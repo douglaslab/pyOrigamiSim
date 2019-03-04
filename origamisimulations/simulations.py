@@ -522,11 +522,17 @@ class Simulation:
         '''
         self.backup_filename = gsd_file
 
-    def set_pdb_file(self, pdb_file):
+    def set_CG3B_pdb_file(self, pdb_file):
         '''
         Set Pdb file name
         '''
-        self.pdb_filename = pdb_file
+        self.cg3b_pdb_filename = pdb_file
+
+    def set_FULL_pdb_file(self, pdb_file):
+        '''
+        Set Pdb file name
+        '''
+        self.full_pdb_filename = pdb_file
 
     def save_backup_gsd(self, step_number):
         '''
@@ -1852,7 +1858,8 @@ class CG3BodySimulation(Simulation):
         '''
         self.origami.update_from_CG3B_simulation(self.movie_filename)
         self.origami.update_CG3B_PDB_particles()
-        self.origami.export_PDB(self.pdb_filename)
+        self.origami.export_CG3B_PDB(self.cg3b_pdb_filename)
+        self.origami.export_FULL_PDB(self.full_pdb_filename)
 
     def minimize(self, time_step=0.001, nve_steps=1e6,
                  box_scale=2.0, buffer_distance=10.0,
