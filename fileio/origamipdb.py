@@ -8,6 +8,7 @@
 import os
 import pandas as pd
 import numpy as np
+import string
 
 import origamitools.mathtools as mathtools
 
@@ -35,12 +36,24 @@ class OrigamiPDB:
                                         'names': self.column_names})
         self.write_formatter = "%-6s%5d %4s%1s%3s%2s%4d%1s   %8.3f%8.3f%8.3f%6.2f%6.2f         %2s%2s"
 
+        self.chain_ids       = string.printable[:62]
+
         # Read file
         if fname is not None and os.path.isfile(fname):
             self.read_pdb(fname)
             self.atoms_to_data_frame()
         elif dataframe is not None:
             self.set_atoms_data(dataframe)
+
+    def chainnum_to_ID(self, chain_num):
+        '''
+        Convert chain num to ID
+        '''
+
+        div, rem = np.divmod(chain_num, len(self.chain_ids))
+        pdb_chain_id = self.chain_ids[div]+self.chain_ids[rem]
+
+        return pdb_chain_id
 
     def reset_serialId(self):
         '''

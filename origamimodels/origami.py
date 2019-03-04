@@ -91,6 +91,9 @@ class Origami:
         self.REF_RES                      = {'DA': {'5prime': REFAAA.Fprime_res, 'Int': REFAAA.Int_res, '3prime': REFAAA.Tprime_res},
                                              'DT': {'5prime': REFTTT.Fprime_res, 'Int': REFTTT.Int_res, '3prime': REFTTT.Tprime_res}}
 
+        # Number of chains per character
+        self.NUM_CHAINS                  = 26
+
     def set_soft_far_distance_cutoff(self, distance_cutoff=5.0):
         '''
         Set soft far-near distance cutoff
@@ -1448,8 +1451,7 @@ class Origami:
             pdb_chain_num  += 1
 
             # Determine pdb chain id from chain num
-            div, rem = np.divmod(pdb_chain_num, 62)
-            pdb_chain_id = chr(ord('A')+div)+chr(ord('A')+rem)
+            pdb_chain_id = self.CG3B_PDB.chainnum_to_ID(pdb_chain_num)
 
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
