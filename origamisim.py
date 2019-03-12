@@ -4855,6 +4855,8 @@ def main():
     parser.add_argument("-restartcg",   "--restartcg",  action='store_true',
                         help="Restarts CG3B simulation")
     parser.add_argument("-config",   "--config", type=str,   help="YAML format config file", default='')
+    parser.add_argument("-fullatom", "--fullatom",  action='store_true',
+                        help="Export full atom pdb")
 
     args = parser.parse_args()
 
@@ -4887,7 +4889,8 @@ def main():
                  'restartcg':   args.restartcg,
                  'noncircular': args.noncircular,
                  'rbport':      args.rbport,
-                 'cgport':      args.cgport
+                 'cgport':      args.cgport,
+                 'fullatom':    args.fullatom
                  }
 
     # Read config file
@@ -4945,6 +4948,8 @@ def main():
     new_origami.find_central_ssDNA_nucleotides(include_all=False, max_bodies=1)
     new_origami.expand_lattice(2.68/2.00)
     new_origami.initialize_rigid_bodies()
+    new_origami.set_nucleotide_sequences()
+    new_origami.set_nucleotide_types()
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
@@ -4960,20 +4965,24 @@ def main():
     RB_init_xml          = new_origami.output_directory+'/'+root+'_RB_init.xml'
     RB_init_vmd          = new_origami.output_directory+'/'+root+'_RB_vmd.init'
     RB_init_pdb          = new_origami.output_directory+'/'+root+'_RB_init.pdb'
+    RB_init_full_pdb     = new_origami.output_directory+'/'+root+'_RB_init_FULL.pdb'
     RB_init_gsd          = new_origami.output_directory+'/'+root+'_RB_init.gsd'
     RB_restart_filename  = new_origami.output_directory+'/'+root+'_RB_restart.gsd'
     RB_output_filename   = new_origami.output_directory+'/'+root+'_RB.gsd'
     RB_backup_filename   = new_origami.output_directory+'/'+root+'_RB_backup.gsd'
     RB_final_filename    = new_origami.output_directory+'/'+root+'_RB_final.gsd'
     RB_final_pdb         = new_origami.output_directory+'/'+root+'_RB_final.pdb'
+    RB_final_full_pdb    = new_origami.output_directory+'/'+root+'_RB_final_FULL.pdb'
     RB_log_filename      = new_origami.output_directory+'/'+root+'_RB.log'
 
     CG3B_init_xml          = new_origami.output_directory+'/'+root+'_CG3B_init.xml'
     CG3B_init_vmd          = new_origami.output_directory+'/'+root+'_CG3B_vmd.init'
     CG3B_init_pdb          = new_origami.output_directory+'/'+root+'_CG3B_init.pdb'
+    CG3B_init_full_pdb     = new_origami.output_directory+'/'+root+'_CG3B_init_FULL.pdb'
     CG3B_init_gsd          = new_origami.output_directory+'/'+root+'_CG3B_init.gsd'
     CG3B_restart_filename  = new_origami.output_directory+'/'+root+'_CG3B_restart.gsd'
     CG3B_final_pdb         = new_origami.output_directory+'/'+root+'_CG3B_final.pdb'
+    CG3B_final_full_pdb    = new_origami.output_directory+'/'+root+'_CG3B_final_FULL.pdb'
     CG3B_output_filename   = new_origami.output_directory+'/'+root+'_CG3B.gsd'
     CG3B_backup_filename   = new_origami.output_directory+'/'+root+'_CG3B_backup.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
@@ -4992,6 +5001,10 @@ def main():
     new_origami.prepare_RB_dummy_bonds()
     new_origami.prepare_RB_special_bonds()
     new_origami.prepare_CG3B_PDB_particles()
+
+    # If full atom option is ON
+    if args_dict['fullatom']:
+        new_origami.prepare_FULL_PDB_particles()
 
     # Check the topology of the interbody bonds
     # new_origami.check_interbody_connections()
@@ -5039,7 +5052,11 @@ def main():
         RB_simulation.set_logger(RB_log_filename)
 
         # Export init PDB
-        new_origami.export_PDB(RB_init_pdb)
+        new_origami.export_CG3B_PDB(RB_init_pdb)
+
+        # Full atom export
+        if args_dict['fullatom']:
+            new_origami.export_FULL_PDB(RB_init_full_pdb)
 
         # Set IMD
         if args_dict['vmd']:
@@ -5105,7 +5122,12 @@ def main():
 
     # Export final PDB
     new_origami.update_CG3B_PDB_particles()
-    new_origami.export_PDB(RB_final_pdb)
+    new_origami.export_CG3B_PDB(RB_final_pdb)
+
+    # Full atom option
+    if args_dict['fullatom']:
+        new_origami.update_FULL_PDB_particles()
+        new_origami.export_FULL_PDB(RB_final_full_pdb)
 
     # Prepare for CG3B simulation
     new_origami.prepare_CG3B_particles()
@@ -5123,8 +5145,11 @@ def main():
     CG3B_simulation.set_restart_gsd(CG3B_restart_filename)
     CG3B_simulation.set_movie_gsd(CG3B_output_filename)
     CG3B_simulation.set_backup_gsd(CG3B_backup_filename)
-    CG3B_simulation.set_pdb_file(CG3B_final_pdb)
+    CG3B_simulation.set_CG3B_pdb_file(CG3B_final_pdb)
     CG3B_simulation.set_temperature(args_dict['cgtemp'])
+    # Full atom option
+    if args_dict['fullatom']:
+        CG3B_simulation.set_FULL_pdb_file(CG3B_final_full_pdb)
 
     # Check if the restart or init file exists
     if not args_dict['restartcg'] and os.path.isfile(CG3B_init_gsd) and os.path.isfile(CG3B_restart_filename):
@@ -5142,7 +5167,12 @@ def main():
     # Export final PDB
     new_origami.update_from_CG3B_simulation(CG3B_init_gsd)
     new_origami.update_CG3B_PDB_particles()
-    new_origami.export_PDB(CG3B_init_pdb)
+    new_origami.export_CG3B_PDB(CG3B_init_pdb)
+
+    # Full atom option
+    if args_dict['fullatom']:
+        new_origami.update_FULL_PDB_particles()
+        new_origami.export_FULL_PDB(CG3B_init_full_pdb)
 
     CG3B_simulation.create_harmonic_bonds()
     CG3B_simulation.create_harmonic_angles()
