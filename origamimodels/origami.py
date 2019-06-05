@@ -1478,7 +1478,7 @@ class Origami:
 
                 new_base = PDB.OrigamiAtom()
                 new_base.CG3B_name  = "base"
-                new_base.name       = 'B'
+                new_base.name       = 'C'
                 new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
                 new_base.resName    = current_nucleotide.name
                 new_base.chainID    = pdb_chain_id
