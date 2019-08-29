@@ -37,6 +37,9 @@ def main():
     parser.add_argument("-maxhours", "--maxhours", type=float, help="Maximum simulation hours", default=1.0)
     parser.add_argument("-verbose", "--verbose", type=int, help="Verbose level", default=0)
 
+    parser.add_argument("-bodyfactor",    "--bodyfactor", type=float, help="Body expansioon coefficient", default=2.0)
+    parser.add_argument("-latticefactor", "--latticefactor", type=float, help="Lattice expansioon coefficient", default=1.34)
+
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
@@ -91,6 +94,8 @@ def main():
                  'vmd':         args.vmd,
                  'maxhours':    args.maxhours,
                  'verbose':     args.verbose,
+                 'bodyfactor':  args.bodyfactor,
+                 'latticefactor': args.latticefactor,
                  'rb':          args.rb,
                  'rbnitr':      args.rbnitr,
                  'rbnsteps':    args.rbnsteps,
@@ -103,7 +108,7 @@ def main():
                  'cgfsteps':    args.cgfsteps,
                  'cgparams':    args.cgparams,
                  'cgtemp':      args.cgtemp,
-                 'cgdistcutoff':args.cgdistcutoff, 
+                 'cgdistcutoff':args.cgdistcutoff,
                  'restartcg':   args.restartcg,
                  'noncircular': args.noncircular,
                  'rbport':      args.rbport,
@@ -160,11 +165,11 @@ def main():
     new_origami.assign_ssDNA_cluster_groups()
     new_origami.shift_nucleotides()
     new_origami.center_origami()
-    new_origami.expand_bodies(2.0)
+    new_origami.expand_bodies(args_dict['bodyfactor'])
     new_origami.determine_box_dimensions()
     new_origami.sort_rigid_soft_bodies()
     new_origami.find_central_ssDNA_nucleotides(include_all=False, max_bodies=1)
-    new_origami.expand_lattice(2.68/2.00)
+    new_origami.expand_lattice(args_dict['latticefactor'])
     new_origami.initialize_rigid_bodies()
     new_origami.set_nucleotide_sequences()
     new_origami.set_nucleotide_types()
