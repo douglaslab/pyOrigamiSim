@@ -79,6 +79,9 @@ def main():
     parser.add_argument("-fullatom", "--fullatom",  action='store_true',
                         help="Export full atom pdb")
 
+    parser.add_argument("-nosim", "--nosimulation",  action='store_true',
+                        help="Do not perform the simulation")
+
     args = parser.parse_args()
 
     # Prepare args dict
@@ -113,7 +116,8 @@ def main():
                  'noncircular': args.noncircular,
                  'rbport':      args.rbport,
                  'cgport':      args.cgport,
-                 'fullatom':    args.fullatom
+                 'fullatom':    args.fullatom,
+                 'nosimulation':args.nosimulation
                  }
 
     # Read config file
@@ -280,6 +284,10 @@ def main():
         # Full atom export
         if args_dict['fullatom']:
             new_origami.export_FULL_PDB(RB_init_full_pdb)
+
+        # Quit early if no simulation
+        if args_dict['nosimulation']:
+            sys.exit('No simulation run will be performed!')
 
         # Set IMD
         if args_dict['vmd']:
