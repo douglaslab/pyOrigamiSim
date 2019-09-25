@@ -12,7 +12,6 @@ import os
 import math
 import numpy as np
 import gsd.hoomd
-import shutil
 
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
 from hoomd import md
@@ -799,6 +798,14 @@ class Simulation:
                                      period=save_period,
                                      group=group.all(),
                                      overwrite=overwrite_movie)
+
+        # Log net force
+        self.restart_dump.log['particles/net_force']        = lambda step: np.array([p.net_force for p in self.system.particles], dtype=np.float32)
+        self.movie_dump.log['particles/net_force']          = lambda step: np.array([p.net_force for p in self.system.particles], dtype=np.float32)
+
+        # Log net energy
+        self.restart_dump.log['particles/net_energy']       = lambda step: np.array([p.net_energy for p in self.system.particles], dtype=np.float32)
+        self.movie_dump.log['particles/net_energy']         = lambda step: np.array([p.net_energy for p in self.system.particles], dtype=np.float32)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
 
@@ -2053,7 +2060,7 @@ class CG3BodySimulation(Simulation):
                                                            Lz=math.ceil(self.expansion_factor*self.Lmax)),
                                            particle_types=self.particle_types,
                                            bond_types=['p-p-rigid-near', 'p-p-rigid-far',
-                                                       'p-p-soft-far', 'p-p-soft-near', 'p-p-cross', 
+                                                       'p-p-soft-far', 'p-p-soft-near', 'p-p-cross',
                                                        'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
                                            angle_types=['axis-angle-near', 'b-b-p-angle-near',
                                                         'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
@@ -2348,13 +2355,13 @@ class CG3BodySimulation(Simulation):
 
         # Save sigma value
         self.lj_sigma   = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['r0'],
-                           'p-p-inter':  self.sim_params['lj-p-p-inter']['r0'],
+                           'p-p-inter': self.sim_params['lj-p-p-inter']['r0'],
                            'h-h': self.sim_params['lj-h-h']['r0'],
                            'p-b': self.sim_params['lj-p-b']['r0'],
                            'b-b': self.sim_params['lj-b-b']['r0']}
 
         self.lj_epsilon = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['k'],
-                           'p-p-inter':  self.sim_params['lj-p-p-inter']['k'],
+                           'p-p-inter': self.sim_params['lj-p-p-inter']['k'],
                            'h-h': self.sim_params['lj-h-h']['k'],
                            'p-b': self.sim_params['lj-p-b']['k'],
                            'b-b': self.sim_params['lj-b-b']['k']}
