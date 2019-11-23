@@ -607,7 +607,7 @@ class Simulation:
             sim_message = "--msg-file=%s" % (verbose_output)
 
         # Final parameter list
-        sim_init = sim_mode + ' ' + sim_verbose + ' ' + sim_message
+        sim_init = sim_mode + ' ' + sim_verbose + ' ' + sim_message + ' ' + '--gpu_error_checking'
         context.initialize(sim_init)
 
     def reinitialize_relax_md(self):
@@ -2329,7 +2329,7 @@ class CG3BodySimulation(Simulation):
         '''
         Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
-        self.nl_lj = md.nlist.stencil()
+        self.nl_lj = md.nlist.tree()
 
         # Save sigma value
         self.lj_sigma   = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['r0'],
@@ -2531,7 +2531,7 @@ class CG3BodySimulation(Simulation):
         '''
         Set harmonic dihedral
         '''
-        self.dtable = md.dihedral.table(width=1000)
+        self.dtable = md.dihedral.table(width=10000)
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,

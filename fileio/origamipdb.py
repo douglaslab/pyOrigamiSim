@@ -509,7 +509,7 @@ class OrigamiAtom:
             self.charge    = pdb_line[78:80]
 
     def write(self, file_handle):
-        format_string = ("{0:<6}{1:>5d} {2:>4}{3:1}{4:3}{5:>2}{6:>4d}{7:1}   "
+        format_string = ("{0:<6}{1:>5d}  {2:<3}{3:1} {4:<3}{5:>1}{6:>4d}{7:1}   "
                          "{8:>8.3f}{9:>8.3f}{10:>8.3f}{11:>6.2f}{12:>6.2f}         "
                          "{13:>2}{14:>2}\n")
         self.line  = format_string.format(self.type,

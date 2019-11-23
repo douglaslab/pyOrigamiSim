@@ -1446,6 +1446,7 @@ class Origami:
         # Initialize PDB start id
         pdb_serial_id  =  1
         pdb_chain_num  = -1
+        one_letter_chain_id = 'S'
         for previous_nucleotide in self.null_nucleotides_list:
             pdb_residue_id  = 1
             pdb_chain_num  += 1
@@ -1456,6 +1457,12 @@ class Origami:
             while previous_nucleotide.next_nucleotide:
                 # Get the current nucleotide
                 current_nucleotide = previous_nucleotide.next_nucleotide
+
+                # Check if nucleotide is ssDNA or dsDNA / PYMOL only reads single character chainID
+                if current_nucleotide.nucleotide_group.is_dsDNA():
+                    one_letter_chain_id = 'D'
+                else:
+                    one_letter_chain_id = 'S'
 
                 # Assign serial ids
                 current_nucleotide.CG3B_PDB_serialId["phosphate"] = pdb_serial_id
@@ -1468,7 +1475,7 @@ class Origami:
                 new_phosphate.name       = 'P'
                 new_phosphate.serial     = current_nucleotide.CG3B_PDB_serialId["phosphate"]
                 new_phosphate.resName    = current_nucleotide.name
-                new_phosphate.chainID    = pdb_chain_id
+                new_phosphate.chainID    = one_letter_chain_id
                 new_phosphate.resSeq     = pdb_residue_id
                 new_phosphate.x          = 10.0*current_nucleotide.coordinates["phosphate"][0]
                 new_phosphate.y          = 10.0*current_nucleotide.coordinates["phosphate"][1]
@@ -1481,7 +1488,7 @@ class Origami:
                 new_base.name       = 'C'
                 new_base.serial     = current_nucleotide.CG3B_PDB_serialId["base"]
                 new_base.resName    = current_nucleotide.name
-                new_base.chainID    = pdb_chain_id
+                new_base.chainID    = one_letter_chain_id
                 new_base.resSeq     = pdb_residue_id
                 new_base.x          = 10.0*current_nucleotide.coordinates["base"][0]
                 new_base.y          = 10.0*current_nucleotide.coordinates["base"][1]
