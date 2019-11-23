@@ -52,7 +52,8 @@ def main():
                         help="Number of steps for each iteration of RB multistep protocol", default=1e5)
     parser.add_argument("-rbfsteps", "--rbfsteps", type=int,
                         help="Final number of steps for the RB multistep protocol", default=1e5)
-    parser.add_argument("-rbport", "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
+    parser.add_argument("-rbport",   "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
+    parser.add_argument("-rblfinal", "--rbfinal",  action='store_true', help="Perform a final LJ minimization and langevin run for RB")
 
     parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
                         help="Coarse grain simulation protocol")
@@ -63,7 +64,7 @@ def main():
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
                         help="Number of steps for each iteration of CG3B multistep protocol", default=1e6)
     parser.add_argument("-cgfsteps", "--cgfsteps", type=int,
-                        help="Final number of steps for the CG3B multistep protocol", default=1e6)
+                        help="Final number of steps for the CG3B multistep protocol", default=1e5)
     parser.add_argument("-cgport", "--cgport", type=int, help="CG3B TCP port to communicate with VMD-IMD",
                         default=11000)
     parser.add_argument("-cgtemp", "--cgtemp", type=float, help="CG3B final langevin dynamics temperature in kT",
@@ -105,6 +106,7 @@ def main():
                  'rbfsteps':    args.rbfsteps,
                  'rbcutoff':    args.rbcutoff,
                  'rbparams':    args.rbparams,
+                 'rbfinal':     args.rbfinal,
                  'cg':          args.cg,
                  'cgnitr':      args.cgnitr,
                  'cgnsteps':    args.cgnsteps,
@@ -248,6 +250,7 @@ def main():
     RB_simulation.set_backup_gsd(RB_backup_filename)
     RB_simulation.assign_soft_bodies()
     RB_simulation.estimate_spherical_proj_params()
+    RB_simulation.set_rb_final(args_dict['rbfinal'])
 
     # Read simulation parameters
     RB_simulation.read_sim_parameters(rb_sim_parameters)
