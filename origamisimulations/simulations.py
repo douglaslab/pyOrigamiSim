@@ -856,6 +856,14 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
+        self.rb_final = False
+
+    def set_rb_final(self, rb_final):
+        '''
+        Set rb final
+        '''
+        self.rb_final = rb_final
+
     def make_init_vmd(self, init_vmd_file, imd_port):
         '''
         Write vmd initialization Tcl script
@@ -1028,28 +1036,31 @@ class RigidBodySimulation(Simulation):
 
             self.disable_gauss_potentials()
 
-            # 2. Turn lj potentials on
-            misctools.color_print('RB LJ POTENTIALS ON')
+            # RB final steps
+            if self.rb_final:
 
-            self.set_lj_potentials()
+                # 2. Turn lj potentials on
+                misctools.color_print('RB LJ POTENTIALS ON')
 
-            misctools.color_print('LJ EPSILON: %.1f' % (1.0))
-            self.update_lj_potentials(epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+                self.set_lj_potentials()
 
-            misctools.color_print('ALL POTENTIALS ON')
-            # 3. Update potential parameters from dictionary
-            self.params_to_lj_potentials()
-            self.params_to_harmonic_bonds()
+                misctools.color_print('LJ EPSILON: %.1f' % (1.0))
+                self.update_lj_potentials(epsilon=1.0)
+                self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+                misctools.color_print('ALL POTENTIALS ON')
+                # 3. Update potential parameters from dictionary
+                self.params_to_lj_potentials()
+                self.params_to_harmonic_bonds()
 
-            # Finally go for a longer run
-            misctools.color_print('RB FINAL LONG STEP')
+                self.minimize(time_step=0.0001, nve_steps=simulation_steps)
 
-            # 5. Do a final run
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=final_steps)
+                # Finally go for a longer run
+                misctools.color_print('RB FINAL LONG STEP')
+
+                # 5. Do a final run
+                self.set_langevin_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(langevin_steps=final_steps)
 
         except RuntimeError as err:
             # Catch error
@@ -1214,33 +1225,35 @@ class RigidBodySimulation(Simulation):
 
             self.disable_gauss_potentials()
 
-            # 2. Turn lj potentials on
-            misctools.color_print('RB LJ POTENTIALS ON')
-            self.set_lj_potentials()
+            # RB final steps
+            if self.rb_final:
+                # 2. Turn lj potentials on
+                misctools.color_print('RB LJ POTENTIALS ON')
+                self.set_lj_potentials()
 
-            misctools.color_print('LJ EPSILON: %.1f' % (1.0))
-            self.update_lj_potentials(epsilon=1.00)
+                misctools.color_print('LJ EPSILON: %.1f' % (1.0))
+                self.update_lj_potentials(epsilon=1.00)
 
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
+                self.set_nvt_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+                self.set_langevin_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
-            # 4. Update potential parameters from dictionary
-            self.params_to_lj_potentials()
-            self.params_to_harmonic_bonds()
+                # 4. Update potential parameters from dictionary
+                self.params_to_lj_potentials()
+                self.params_to_harmonic_bonds()
 
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
+                self.set_nvt_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(nvt_steps=1e5)
 
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
+                self.set_langevin_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(langevin_steps=simulation_steps)
 
-            # Finally go for a longer run
-            misctools.color_print('RB FINAL LONG STEP')
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=final_steps)
+                # Finally go for a longer run
+                misctools.color_print('RB FINAL LONG STEP')
+                self.set_langevin_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(langevin_steps=final_steps)
 
         except RuntimeError as err:
             # Catch error
@@ -1389,28 +1402,30 @@ class RigidBodySimulation(Simulation):
 
             self.disable_gauss_potentials()
 
-            # 2. Turn lj potentials on
-            misctools.color_print('RB LJ POTENTIALS ON')
+            # RB final steps
+            if self.rb_final:
+                # 2. Turn lj potentials on
+                misctools.color_print('RB LJ POTENTIALS ON')
 
-            self.set_lj_potentials()
+                self.set_lj_potentials()
 
-            misctools.color_print('LJ EPSILON: %.1f' % (1.0))
-            self.update_lj_potentials(epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
+                misctools.color_print('LJ EPSILON: %.1f' % (1.0))
+                self.update_lj_potentials(epsilon=1.0)
+                self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
 
-            misctools.color_print('ALL POTENTIALS ON')
-            # 3. Update potential parameters from dictionary
-            self.params_to_lj_potentials()
-            self.params_to_harmonic_bonds()
+                misctools.color_print('ALL POTENTIALS ON')
+                # 3. Update potential parameters from dictionary
+                self.params_to_lj_potentials()
+                self.params_to_harmonic_bonds()
 
-            self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
+                self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
 
-            # Finally go for a longer run
-            misctools.color_print('RB FINAL LONG STEP')
+                # Finally go for a longer run
+                misctools.color_print('RB FINAL LONG STEP')
 
-            # 5. Do a final run
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=final_steps)
+                # 5. Do a final run
+                self.set_langevin_simulation_settings(time_step=0.0001)
+                self.folding_protocol_run_upto(langevin_steps=final_steps)
 
         except RuntimeError as err:
             # Catch error
