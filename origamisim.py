@@ -52,8 +52,8 @@ def main():
                         help="Number of steps for each iteration of RB multistep protocol", default=1e5)
     parser.add_argument("-rbfsteps", "--rbfsteps", type=int,
                         help="Final number of steps for the RB multistep protocol", default=1e5)
-    parser.add_argument("-rbport",   "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
-    parser.add_argument("-rblfinal", "--rbfinal",  action='store_true', help="Perform a final LJ minimization and langevin run for RB")
+    parser.add_argument("-rbport",  "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
+    parser.add_argument("-rbfinal", "--rbfinal",  action='store_true', help="Perform a final LJ minimization and langevin run for RB")
 
     parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
                         help="Coarse grain simulation protocol")
