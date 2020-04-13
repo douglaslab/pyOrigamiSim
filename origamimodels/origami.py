@@ -104,6 +104,10 @@ class Origami:
         '''
         Expand rigid body and soft segment centers
         '''
+        # No-op if scale is 1.0
+        if scale == 1.0:
+            return
+
         # 1. Center the origami
         self.center_origami()
 
