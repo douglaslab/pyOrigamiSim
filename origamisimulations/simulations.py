@@ -865,6 +865,25 @@ class RigidBodySimulation(Simulation):
 
         self.rb_final = False
 
+    def log_particle_colors(self):
+        '''
+        Log particle colors for RB phase
+        '''
+        # determine current particle count N
+        N = self.system.take_snapshot().particles.N
+
+        # get np array of particle colors from origami
+        particle_colors = self.origami.prepare_RB_particle_colors(N)
+
+        # tell hoomd to log under 'particles/color'
+        self.restart_dump.log['particles/color'] = lambda step: particle_colors
+        self.movie_dump.log['particles/color'] = lambda step: particle_colors
+
+        # colors are static, only log in frame 0 to reduce file size
+        run(1)
+        del self.restart_dump.log['particles/color']
+        del self.movie_dump.log['particles/color']
+
     def set_rb_final(self, rb_final):
         '''
         Set rb final
@@ -940,8 +959,8 @@ class RigidBodySimulation(Simulation):
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
-                    misctools.color_print('RB STEP: MINIMIZE CONVERGED')
-
+                    why = 'Fire' if self.mode_minimize_fire.has_converged() else 'RMSD %.3f' % self.rmsd
+                    misctools.color_print('RB STEP: MINIMIZE CONVERGED (%s)' % why)
                     # Reset rmsd
                     self.rmsd = mathtools.INFINITY
 
@@ -1878,6 +1897,25 @@ class CG3BodySimulation(Simulation):
         self.cg3b_pdb_filename = None
         self.full_pdb_filename = None
 
+    def log_particle_colors(self):
+        '''
+        Log particle colors for CG3B phase
+        '''
+        # determine current particle count N
+        N = self.system.take_snapshot().particles.N
+
+        # get np array of particle colors from origami
+        particle_colors = self.origami.prepare_CG_particle_colors(N)
+
+        # tell hoomd to log under 'particles/color'
+        self.restart_dump.log['particles/color'] = lambda step: particle_colors
+        self.movie_dump.log['particles/color'] = lambda step: particle_colors
+
+        # colors are static, only log in frame 0 to reduce file size
+        run(1)
+        del self.restart_dump.log['particles/color']
+        del self.movie_dump.log['particles/color']
+
     def update_export_PDB(self):
         '''
         Update origami particle positions and export PDB
@@ -1920,7 +1958,8 @@ class CG3BodySimulation(Simulation):
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
                 if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
-                    misctools.color_print('CG3B STEP: MINIMIZE CONVERGED')
+                    why = 'Fire' if self.mode_minimize_fire.has_converged() else 'RMSD %.3f' % self.rmsd
+                    misctools.color_print('CG3B STEP: MINIMIZE CONVERGED (%s)' % why)
 
                     # Reset rmsd
                     self.rmsd = mathtools.INFINITY

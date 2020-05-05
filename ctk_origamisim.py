@@ -160,6 +160,7 @@ def main():
     if not args_dict['noncircular']:
         new_origami.circularize_scaffolds()
 
+    new_origami.create_color_map()
     new_origami.read_oligos()
     new_origami.create_nucleotide_groups()
     new_origami.count_skips_inserts()
@@ -216,12 +217,17 @@ def main():
     CG3B_backup_filename   = new_origami.output_directory+'/'+root+'_CG3B_backup.gsd'
     CG3B_log_filename      = new_origami.output_directory+'/'+root+'_CG3B.log'
 
+    colormap_filename    = new_origami.output_directory+'/'+root+'_colormap.png'
+
     args_filename        = new_origami.output_directory+'/args.yaml'
     rb_params_filename   = new_origami.output_directory+'/rb_simparams.txt'
     cg3b_params_filename = new_origami.output_directory+'/cg3b_simparams.txt'
 
     # Write args to args file
     misctools.write_config_file(args_filename, args_dict)
+
+    # Write color map to png file
+    new_origami.write_color_map_file(colormap_filename)
 
     # Prepare for Rigid-Body simulation
     new_origami.prepare_RB_rigid_body_centers()
@@ -303,6 +309,9 @@ def main():
             RB_simulation.start_vmd()
 
         RB_simulation.expand_simulation(1.0)
+
+        # Set particle colors
+        RB_simulation.log_particle_colors()
 
         # Make init gsd file
         RB_simulation.make_init_gsd(RB_init_gsd)
@@ -432,6 +441,9 @@ def main():
 
     # Take a snapshot
     CG3B_simulation.take_snapshot()
+
+    # Log particle colors
+    CG3B_simulation.log_particle_colors()
 
     # Set IMD
     if args_dict['vmd']:
