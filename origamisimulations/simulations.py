@@ -863,7 +863,7 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
-        self.rb_final = False
+        self.skip_rb_final = False
 
     def log_particle_colors(self):
         '''
@@ -888,11 +888,11 @@ class RigidBodySimulation(Simulation):
         del self.restart_dump.log['particles/color_int']
         del self.movie_dump.log['particles/color_int']
 
-    def set_rb_final(self, rb_final):
+    def set_skiprbfinal(self, skip_rb_final):
         '''
         Set rb final
         '''
-        self.rb_final = rb_final
+        self.skip_rb_final = skip_rb_final
 
     def make_init_vmd(self, init_vmd_file, imd_port):
         '''
@@ -1067,7 +1067,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
 
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
@@ -1256,7 +1256,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
                 self.set_lj_potentials()
@@ -1433,7 +1433,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
 
