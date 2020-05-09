@@ -873,16 +873,20 @@ class RigidBodySimulation(Simulation):
         N = self.system.take_snapshot().particles.N
 
         # get np array of particle colors from origami
-        particle_colors = self.origami.prepare_RB_particle_colors(N)
+        particle_colors, particle_colors_int = self.origami.prepare_RB_particle_colors(N)
 
         # tell hoomd to log under 'particles/color'
         self.restart_dump.log['particles/color'] = lambda step: particle_colors
         self.movie_dump.log['particles/color'] = lambda step: particle_colors
+        self.restart_dump.log['particles/color_int'] = lambda step: particle_colors_int
+        self.movie_dump.log['particles/color_int'] = lambda step: particle_colors_int
 
         # colors are static, only log in frame 0 to reduce file size
         run(1)
         del self.restart_dump.log['particles/color']
         del self.movie_dump.log['particles/color']
+        del self.restart_dump.log['particles/color_int']
+        del self.movie_dump.log['particles/color_int']
 
     def set_rb_final(self, rb_final):
         '''
@@ -1905,16 +1909,20 @@ class CG3BodySimulation(Simulation):
         N = self.system.take_snapshot().particles.N
 
         # get np array of particle colors from origami
-        particle_colors = self.origami.prepare_CG_particle_colors(N)
+        particle_colors, particle_colors_int = self.origami.prepare_CG_particle_colors(N)
 
         # tell hoomd to log under 'particles/color'
         self.restart_dump.log['particles/color'] = lambda step: particle_colors
         self.movie_dump.log['particles/color'] = lambda step: particle_colors
+        self.restart_dump.log['particles/color_int'] = lambda step: particle_colors_int
+        self.movie_dump.log['particles/color_int'] = lambda step: particle_colors_int
 
         # colors are static, only log in frame 0 to reduce file size
         run(1)
         del self.restart_dump.log['particles/color']
         del self.movie_dump.log['particles/color']
+        del self.restart_dump.log['particles/color_int']
+        del self.movie_dump.log['particles/color_int']
 
     def update_export_PDB(self):
         '''

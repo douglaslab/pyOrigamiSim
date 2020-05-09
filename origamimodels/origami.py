@@ -338,7 +338,7 @@ class Origami:
         '''
         # Oligo strand generator
         generator = oligo.strand5p().generator3pStrand()
-        color_hex = oligo.getColor()
+        color_str = oligo.getColor()
 
         # Create a null nucleotide
         prev_nucleotide = Nucleotide()
@@ -373,7 +373,8 @@ class Origami:
                 new_nucleotide.strand    = strand
                 new_nucleotide.oligo     = oligo
                 new_nucleotide.insert    = 0
-                new_nucleotide.color     = self.colormap[color_hex]
+                new_nucleotide.color     = self.colormap[color_str]
+                new_nucleotide.color_int = int(color_str.replace("#", ""), 16)
                 new_nucleotide.key       = (vh, idx, direction)
                 new_nucleotide.origami   = self
 
@@ -627,18 +628,22 @@ class Origami:
         '''
         # initialize list of size N, the hoomd snapshot particle count
         particle_colors = [0 for i in range(N)]
+        particle_colors_int = [0 for i in range(N)]
 
         # assign default color for RB center particles
         for rigid_body in self.rigid_bodies:
             rb_center_pid = rigid_body.sim_rigid_body_id
             particle_colors[rb_center_pid] = self.colormap[self.color_default['rigidbody.*']]
+            particle_colors_int[rb_center_pid] = int(self.color_default['rigidbody.*'].replace("#", ""), 16)
 
         # assign default color for RB dummy particle
         dummy_pid = self.RB_simulation.dummy_particle_id
         particle_colors[dummy_pid] = self.colormap[self.color_default['dummy']]
+        particle_colors_int[dummy_pid] = int(self.color_default['dummy'].replace("#", ""), 16)
 
         # set default color for base particle
         base_color = self.colormap[self.color_default['base']]
+        base_hexint = int(self.color_default['base'].replace("#", ""), 16)
 
         # assign base and phosphate colors
         for prev_nuc in self.null_nucleotides_list:
@@ -648,11 +653,14 @@ class Origami:
                 base_pid = curr_nuc.RB_sim_particle_ids["base"]
                 particle_colors[phos_pid] = curr_nuc.color
                 particle_colors[base_pid] = base_color
+                particle_colors_int[phos_pid] = curr_nuc.color_int
+                particle_colors_int[base_pid] = base_hexint
                 prev_nuc = curr_nuc
 
         # convert to numpy array
         np_particle_colors = np.array(particle_colors, dtype=np.float32)
-        return np_particle_colors
+        np_particle_colors_int = np.array(particle_colors_int, dtype=np.uint32)
+        return np_particle_colors, np_particle_colors_int
 
     def prepare_CG_particle_colors(self, N):
         '''
@@ -662,8 +670,11 @@ class Origami:
         '''
         # initialize list of size N, the hoomd snapshot particle count
         particle_colors = [0 for i in range(N)]
+        particle_colors_int = [0 for i in range(N)]
 
         base_color = self.colormap[self.color_default['base']]
+        base_hexint = int(self.color_default['base'].replace("#", ""), 16)
+
         for prev_nuc in self.null_nucleotides_list:
             while prev_nuc.next_nucleotide:
                 curr_nuc = prev_nuc.next_nucleotide  # Get current nucleotide
@@ -671,23 +682,26 @@ class Origami:
                 base_pid = curr_nuc.CG3B_sim_particle_ids["base"]
                 particle_colors[phos_pid] = curr_nuc.color
                 particle_colors[base_pid] = base_color
+                particle_colors_int[phos_pid] = curr_nuc.color_int
+                particle_colors_int[base_pid] = base_hexint
                 prev_nuc = curr_nuc
 
         # convert to numpy array
         np_particle_colors = np.array(particle_colors, dtype=np.float32)
-        return np_particle_colors
+        np_particle_colors_int = np.array(particle_colors_int, dtype=np.uint32)
+        return np_particle_colors, np_particle_colors_int
 
     def color_str_to_rgb(self, color_str):
         '''
-        Converts color hex-code string into RGB tuple.
+        Converts color hex-code string into tuple of 8-bit RGB values (0-255)
         For example, "#0066cc" -> (0, 102, 204)
         '''
         # Convert the string to integer, base 16
-        color_hex = int(color_str.replace("#", ""), 16)
+        color_int = int(color_str.replace("#", ""), 16)
         # Use bitwise operations to extract each channel
-        r = (color_hex >> 16) & 0xFF
-        g = (color_hex >> 8) & 0xFF
-        b = color_hex & 0xFF
+        r = (color_int >> 16) & 0xFF
+        g = (color_int >> 8) & 0xFF
+        b = color_int & 0xFF
         return r, g, b
 
     def write_color_map_file(self, colormap_output_path):
@@ -3018,7 +3032,8 @@ class Nucleotide:
         self.idx                          = None      # Id along x-axis
         self.direction                    = None      # 1 is fwd, -1 is reverse
         self.insert                       = None      # Insert variable
-        self.color                        = None      # hex code as string ('#RRGGBB')
+        self.color                        = None      # color map value [0,1]
+        self.color_int                    = None      # hex code as string ('#RRGGBB')
         self.coordinates                  = {'base': None, 'phosphate': None}
         self.coordinates_preshift         = {'base': None, 'phosphate': None}
         self.velocities                   = {'base': np.array([0.0, 0.0, 0.0]), 'phosphate': np.array([0.0, 0.0, 0.0])}
