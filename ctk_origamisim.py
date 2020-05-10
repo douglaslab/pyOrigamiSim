@@ -250,7 +250,7 @@ def main():
     RB_simulation.set_backup_gsd(RB_backup_filename)
     RB_simulation.assign_soft_bodies()
     RB_simulation.estimate_spherical_proj_params()
-    RB_simulation.set_skip_rb_final(args_dict['skiprbfinal'])
+    RB_simulation.set_skiprbfinal(args_dict['skiprbfinal'])
 
     # Read simulation parameters
     RB_simulation.read_sim_parameters(rb_sim_parameters)
