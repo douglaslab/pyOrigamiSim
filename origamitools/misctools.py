@@ -57,8 +57,20 @@ def write_config_file(fname, args_dict):
         yaml.dump(args_dict, outfile, default_flow_style=False)
 
 
-def color_print(text, foreground_color='white', background_color='on_red'):
-    cprint(text, foreground_color, background_color, attrs=['bold'])
+def color_print(text, foreground_color='white', background_color='on_red', end='\n'):
+    if 'PROTOCOL' in text:
+        foreground_color = None
+        background_color = 'on_white'
+    elif 'STEP' in text or 'RB' in text or 'CG3B' in text:
+        foreground_color = 'grey'
+        background_color = 'on_white'
+    elif 'dimensions' in text:
+        foreground_color = 'magenta'
+        background_color = None
+    elif 'POTENTIALS' in text or 'OFF' in text or 'EPSILON' in text:
+        foreground_color = 'cyan'
+        background_color = None
+    cprint(text, foreground_color, background_color, attrs=['bold'], end=end)
 
 
 def read_yaml_config(config_file):

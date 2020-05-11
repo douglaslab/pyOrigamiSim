@@ -973,12 +973,11 @@ class RigidBodySimulation(Simulation):
                 self.calculate_rmsd()
 
                 # Print RMSD
-                if self.rmsd:
-                    misctools.color_print('MINIMIZE RMSD: %.2f nm' % (self.rmsd), background_color='on_blue')
+                misctools.color_print(f'↓ RMSD: {self.rmsd:>6.3f} nm', background_color='on_blue', end=' ')
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
+                misctools.color_print('∑ ENERGY: %e' % (potential_energy))
 
         except RuntimeError as err:
             # Catch error
@@ -1973,18 +1972,17 @@ class CG3BodySimulation(Simulation):
                 self.calculate_rmsd()
 
                 # Print RMSD
-                if self.rmsd:
-                    misctools.color_print('MINIMIZE RMSD: %.2f nm' % (self.rmsd), background_color='on_blue')
+                misctools.color_print(f'↓ RMSD: {self.rmsd:>6.3f} nm', background_color='on_blue', end=' ')
 
                 # Update total steps
                 total_steps += chunk_steps
 
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
-                misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
+                misctools.color_print('∑ ENERGY: %e' % potential_energy, end=' ')
 
                 # Get LJ Energy
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
+                misctools.color_print('LJ ENERGY: %e' % self.get_lj_energy(), 'yellow', None)
 
                 # Append number of energy and number of steps to the list
                 self.minimize_energies.append(potential_energy)
