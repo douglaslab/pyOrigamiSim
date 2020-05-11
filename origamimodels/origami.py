@@ -11,8 +11,6 @@ import glob
 import gsd.hoomd
 
 from collections import defaultdict
-from math import floor
-import png
 
 from shutil import copyfile
 
@@ -42,13 +40,8 @@ class Origami:
         self.interbody_connections         = []
 
         # Color map parameters
-        self.colors_hex                    = []
-        self.colormap_width                = 32
-        self.colormap_height               = 256
-        self.colormap                      = {}
-        self.color_default                 = {'base':        '#ffffff',
-                                              'dummy':       '#ff00ff',
-                                              'rigidbody.*': '#0066cc'}
+        self.colors_hex                    = {'base': '#ffffff', 'dummy': '#ff00ff', 'rigidbody.*': '#0066cc'}
+        self.colors_rgb                    = {k: self.color_hex_to_rgb255(v) for k, v in self.colors_hex.items()}
 
         # Geometrical parameters
         self.rise_per_bp                   =  1.00
@@ -373,8 +366,7 @@ class Origami:
                 new_nucleotide.strand    = strand
                 new_nucleotide.oligo     = oligo
                 new_nucleotide.insert    = 0
-                new_nucleotide.color     = self.colormap[color_str]
-                new_nucleotide.color_int = int(color_str.replace("#", ""), 16)
+                new_nucleotide.color_rgb = self.color_hex_to_rgb255(color_str)
                 new_nucleotide.key       = (vh, idx, direction)
                 new_nucleotide.origami   = self
 
@@ -596,30 +588,6 @@ class Origami:
                 self.soft_bodies.extend(new_soft_bodies)
                 self.num_soft_bodies += len(new_soft_bodies)
 
-    def create_color_map(self):
-        '''
-        Read oligo colors from design and save as list, sorted by frequency.
-        Calculate expected PNG color map values to be logged to gsd files.
-        '''
-        colors = defaultdict(int)
-
-        # Add default colors to the map
-        for c in self.color_default.values():
-            colors[c] += 1000
-
-        # Add oligo colors to the map
-        for oligo in self.part.oligos():
-            colors[oligo.getColor()] += 1
-
-        # Sort map colors by frequency
-        sorted_colors = sorted(colors.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
-        self.colors_hex = [c for c, freq in sorted_colors]
-
-        # Store map position of each color, scaled from 0 to 1.
-        count = len(self.colors_hex)
-        for index, c in enumerate(self.colors_hex):
-            self.colormap[c] = index/count
-
     def prepare_RB_particle_colors(self, N):
         '''
         Returns np array of colormap values, indexed by particle_id.
@@ -627,23 +595,19 @@ class Origami:
         Phosphate particles get their nucleotide's original oligo color.
         '''
         # initialize list of size N, the hoomd snapshot particle count
-        particle_colors = [0 for i in range(N)]
-        particle_colors_int = [0 for i in range(N)]
+        particle_colors_rgb = [(0, 0, 0) for i in range(N)]
 
         # assign default color for RB center particles
         for rigid_body in self.rigid_bodies:
             rb_center_pid = rigid_body.sim_rigid_body_id
-            particle_colors[rb_center_pid] = self.colormap[self.color_default['rigidbody.*']]
-            particle_colors_int[rb_center_pid] = int(self.color_default['rigidbody.*'].replace("#", ""), 16)
+            particle_colors_rgb[rb_center_pid] = self.colors_rgb['rigidbody.*']
 
         # assign default color for RB dummy particle
         dummy_pid = self.RB_simulation.dummy_particle_id
-        particle_colors[dummy_pid] = self.colormap[self.color_default['dummy']]
-        particle_colors_int[dummy_pid] = int(self.color_default['dummy'].replace("#", ""), 16)
+        particle_colors_rgb[dummy_pid] = self.colors_rgb['dummy']
 
         # set default color for base particle
-        base_color = self.colormap[self.color_default['base']]
-        base_hexint = int(self.color_default['base'].replace("#", ""), 16)
+        base_color_rgb = self.colors_rgb['base']
 
         # assign base and phosphate colors
         for prev_nuc in self.null_nucleotides_list:
@@ -651,16 +615,13 @@ class Origami:
                 curr_nuc = prev_nuc.next_nucleotide  # Get current nucleotide
                 phos_pid = curr_nuc.RB_sim_particle_ids["phosphate"]
                 base_pid = curr_nuc.RB_sim_particle_ids["base"]
-                particle_colors[phos_pid] = curr_nuc.color
-                particle_colors[base_pid] = base_color
-                particle_colors_int[phos_pid] = curr_nuc.color_int
-                particle_colors_int[base_pid] = base_hexint
+                particle_colors_rgb[phos_pid] = curr_nuc.color_rgb
+                particle_colors_rgb[base_pid] = base_color_rgb
                 prev_nuc = curr_nuc
 
         # convert to numpy array
-        np_particle_colors = np.array(particle_colors, dtype=np.float32)
-        np_particle_colors_int = np.array(particle_colors_int, dtype=np.uint32)
-        return np_particle_colors, np_particle_colors_int
+        np_particle_colors_rgb = np.array(particle_colors_rgb, dtype=np.uint8)
+        return np_particle_colors_rgb
 
     def prepare_CG_particle_colors(self, N):
         '''
@@ -669,31 +630,26 @@ class Origami:
         Base particles are assigned the default base color.
         '''
         # initialize list of size N, the hoomd snapshot particle count
-        particle_colors = [0 for i in range(N)]
-        particle_colors_int = [0 for i in range(N)]
+        particle_colors_rgb = [(0, 0, 0) for i in range(N)]
 
-        base_color = self.colormap[self.color_default['base']]
-        base_hexint = int(self.color_default['base'].replace("#", ""), 16)
+        base_color_rgb = self.colors_rgb['base']
 
         for prev_nuc in self.null_nucleotides_list:
             while prev_nuc.next_nucleotide:
                 curr_nuc = prev_nuc.next_nucleotide  # Get current nucleotide
                 phos_pid = curr_nuc.CG3B_sim_particle_ids["phosphate"]
                 base_pid = curr_nuc.CG3B_sim_particle_ids["base"]
-                particle_colors[phos_pid] = curr_nuc.color
-                particle_colors[base_pid] = base_color
-                particle_colors_int[phos_pid] = curr_nuc.color_int
-                particle_colors_int[base_pid] = base_hexint
+                particle_colors_rgb[phos_pid] = curr_nuc.color_rgb
+                particle_colors_rgb[base_pid] = base_color_rgb
                 prev_nuc = curr_nuc
 
         # convert to numpy array
-        np_particle_colors = np.array(particle_colors, dtype=np.float32)
-        np_particle_colors_int = np.array(particle_colors_int, dtype=np.uint32)
-        return np_particle_colors, np_particle_colors_int
+        np_particle_colors_rgb = np.array(particle_colors_rgb, dtype=np.uint8)
+        return np_particle_colors_rgb
 
-    def color_str_to_rgb(self, color_str):
+    def color_hex_to_rgb255(self, color_str):
         '''
-        Converts color hex-code string into tuple of 8-bit RGB values (0-255)
+        Converts color hex-code string into a tuple of 8-bit RGB integer values (0-255)
         For example, "#0066cc" -> (0, 102, 204)
         '''
         # Convert the string to integer, base 16
@@ -703,47 +659,6 @@ class Origami:
         g = (color_int >> 8) & 0xFF
         b = color_int & 0xFF
         return r, g, b
-
-    def write_color_map_file(self, colormap_output_path):
-        '''
-        Exports the color map in PNG format.
-        '''
-        # Initialize map colors and dimensions
-        colors_rgb = list(map(self.color_str_to_rgb, self.colors_hex))
-        rgb_tuple_size = len(colors_rgb[0])
-        color_count = len(colors_rgb)
-        w = self.colormap_width
-        h = self.colormap_height
-        band_height = floor(h / color_count)
-        last_band_height = h % color_count
-
-        # Begin with array of (r,b,g) elements
-        rgb_pixels = np.zeros((color_count, 1, w, rgb_tuple_size), dtype='int')
-
-        # Assign each oligo color to a pixel
-        for i in range(color_count):
-            rgb_pixels[i, 0] = colors_rgb[i]
-
-        # Expand each pixel to 1px lines of correct width
-        color_1px_lines = rgb_pixels.reshape(color_count, rgb_tuple_size*w)
-
-        # Expand 1px lines to bands of correct height to fill map
-        color_bands = np.repeat(color_1px_lines, band_height, axis=0)
-
-        # Fill any empty band at the bottom
-        if last_band_height > 0:
-            black_pixels = np.full((1, 1, w, rgb_tuple_size), 0, dtype='int')
-            black_1px_line = black_pixels.reshape(1, rgb_tuple_size*w)
-            black_band = np.repeat(black_1px_line, last_band_height, axis=0)
-            final_map = np.append(color_bands, black_band, axis=0)
-        else:
-            final_map = color_bands
-
-        # Write to PNG file
-        with open(colormap_output_path, 'wb') as f:
-            # print('Writing', colormap_output_path)
-            w = png.Writer(width=w, height=256, greyscale=False)
-            w.write_packed(f, final_map.tolist())
 
     def read_oligos(self):
         '''
