@@ -1848,8 +1848,11 @@ class CG3BodySimulation(Simulation):
                            'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
                            'lj-b-b':        {'k': 1.0, 'r0': 0.000},
 
-                           'b-b-cross':       {'k': 2000, 'r0': 2.676},         # Original k:2000 r0:2.68
-                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},     # Original k: 2000  r0: 0.5*np.pi
+                           'b-b-cross':         {'k': 2000, 'r0': 2.120},                 # Original k:2000   r0:2.120
+                           'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
+                           'cross-dihedral':    {'k': 1E4,  'r0': 720.0/21*np.pi/180},    # Original k: 1000  r0: 720.0/21*np.pi/180
+
+
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
                            'el-p-p':        {'k': 1.0, 'r0': 1.000}}  # Original k:1 r0:1.00
