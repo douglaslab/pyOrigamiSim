@@ -53,7 +53,7 @@ def main():
     parser.add_argument("-rbfsteps", "--rbfsteps", type=int,
                         help="Final number of steps for the RB multistep protocol", default=1e5)
     parser.add_argument("-rbport",  "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
-    parser.add_argument("-rbfinal", "--rbfinal",  action='store_true', help="Perform a final LJ minimization and langevin run for RB")
+    parser.add_argument("-skiprbfinal", "--skiprbfinal",  action='store_true', help="Skip the final LJ minimization and langevin run for RB")
 
     parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
                         help="Coarse grain simulation protocol")
@@ -106,7 +106,7 @@ def main():
                  'rbfsteps':    args.rbfsteps,
                  'rbcutoff':    args.rbcutoff,
                  'rbparams':    args.rbparams,
-                 'rbfinal':     args.rbfinal,
+                 'skiprbfinal': args.skiprbfinal,
                  'cg':          args.cg,
                  'cgnitr':      args.cgnitr,
                  'cgnsteps':    args.cgnsteps,
@@ -250,7 +250,7 @@ def main():
     RB_simulation.set_backup_gsd(RB_backup_filename)
     RB_simulation.assign_soft_bodies()
     RB_simulation.estimate_spherical_proj_params()
-    RB_simulation.set_rb_final(args_dict['rbfinal'])
+    RB_simulation.set_skiprbfinal(args_dict['skiprbfinal'])
 
     # Read simulation parameters
     RB_simulation.read_sim_parameters(rb_sim_parameters)
