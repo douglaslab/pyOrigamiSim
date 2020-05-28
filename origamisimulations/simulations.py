@@ -2568,7 +2568,7 @@ class CG3BodySimulation(Simulation):
         '''
         Update harmonic angle
         '''
-        if spring_constant is not None and spring_angle is not None:
+        if spring_constant is not None and dihedral_angle is not None:
             self.dtable.dihedral_coeff.set(dihedral_name, func=self.dihedral_func,
                                            coeff=dict(kappa=spring_constant, theta0=dihedral_angle))
 
