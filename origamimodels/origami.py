@@ -2185,6 +2185,7 @@ class Origami:
                     next_base_id         = forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
 
                     # Set dihedral and angle bond name
+
                     dihedral_bond_type = None
                     angle_bond_type    = None
 
@@ -2206,9 +2207,11 @@ class Origami:
                     elif forward_connection.is_far_dsDNA_connection():
                         dihedral_bond_type = "backbone-dihedral-far"
                         angle_bond_type    = "b-b-p-angle-far"
+                    elif forward_connection.is_crossover():
+                        dihedral_bond_type = "crosspver-dihedral"
 
                     # Create the bonds
-                    if dihedral_bond_type is not None and angle_bond_type is not None:
+                    if dihedral_bond_type is "backbone-dihedral-near" or dihedral_bond_type is "backbone-dihedral-near":
 
                         # Dihedral angles
                         self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
