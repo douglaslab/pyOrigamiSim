@@ -856,13 +856,13 @@ class RigidBodySimulation(Simulation):
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
 
-        self.rb_final = False
+        self.skip_rb_final = False
 
-    def set_rb_final(self, rb_final):
+    def set_skiprbfinal(self, skip_rb_final):
         '''
         Set rb final
         '''
-        self.rb_final = rb_final
+        self.skip_rb_final = skip_rb_final
 
     def make_init_vmd(self, init_vmd_file, imd_port):
         '''
@@ -1037,7 +1037,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
 
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
@@ -1226,7 +1226,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
                 self.set_lj_potentials()
@@ -1403,7 +1403,7 @@ class RigidBodySimulation(Simulation):
             self.disable_gauss_potentials()
 
             # RB final steps
-            if self.rb_final:
+            if self.skip_rb_final is False:
                 # 2. Turn lj potentials on
                 misctools.color_print('RB LJ POTENTIALS ON')
 
@@ -1826,31 +1826,34 @@ class CG3BodySimulation(Simulation):
         super().__init__()
 
         # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.680},     # Original k:1000
-                           'p-p-cross': {'k': 1000, 'r0': 0.680},     # Original k:1000
-                           'p-p-soft':  {'k': 1000, 'r0': 0.680},     # Original k:1000
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.676},     # Original k:1000
+                           'p-p-cross': {'k': 1000, 'r0': 0.676},     # Original k:1000
+                           'p-p-soft':  {'k': 1000, 'r0': 0.676},     # Original k:1000
                            'p-b': {'k': 1000,       'r0': 1.000},     # Original k:1000
                            'b-b': {'k': 1000,       'r0': 0.332},     # Original k:1000
 
-                           'b-b-cross': {'k': 2000, 'r0': 3.00},     # Original k:2000 r0:2.68
-
-                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500  r0: np.pi
-                           'p-b-p-angle': {'k': 1000, 'r0': 150*np.pi/180},   # Original k: 1000  r0: 150*np.pi/180
+                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500   r0: np.pi
+                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original k: 1000  r0: 120*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'b-b-cross-angle': {'k': 2000, 'r0': 0.5*np.pi},   # Original k: 2000  r0: 0.5*np.pi
+                           'backbone-dihedral': {'k': 1E4, 'r0': 720.0/21*np.pi/180},   # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
+                                                                                        #   k:300 (axis-angle:1000)-harm
+                                                                                        #   k:500 (axis-angle:1000)-harm
+                                                                                        # * k:1E6 (axis-angle:500)-gauss75
+                                                                                        # * k:1E6 (axis-angle:500)-cosine1
+                                                                                        # * k:1E4 (axis-angle:500)-cosine1
 
-                           'backbone-dihedral': {'k': 1000, 'r0': 34.3*np.pi/180},   # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
-                                                                                     #   k:300 (axis-angle:1000)-harm
-                                                                                     #   k:500 (axis-angle:1000)-harm
-                                                                                     # * k:1E6 (axis-angle:500)-gauss75
-                                                                                     # * k:1E6 (axis-angle:500)-cosine1
-
-                           'lj-h-h':        {'k': 1.0, 'r0': 0.000},  # Original k:1 r0:3.00
-                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
-                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
-                           'lj-p-b':        {'k': 1.0, 'r0': 0.680},  # Original k:1 r0:0.68
+                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
+                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
+                           'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
                            'lj-b-b':        {'k': 1.0, 'r0': 0.000},
+
+                           'b-b-cross':         {'k': 2000, 'r0': 2.120},                 # Original k: 2000  r0: 2.120
+                           'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
+                           'cross-dihedral':    {'k': 1E4,  'r0': 0.0*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180
+                           'cross-improper':    {'k': 1E4,  'r0': 45.0*np.pi/180},        # Original k: 1E4   r0: 45.0*np.pi/180
+
+                           'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
                            'el-p-p':        {'k': 1.0, 'r0': 1.000}}  # Original k:1 r0:1.00
 
@@ -1865,7 +1868,7 @@ class CG3BodySimulation(Simulation):
         self.unit_steps = 1e3
 
         # Dihedral function
-        self.dihedral_func = mathtools.step_harmonic_dihedral
+        self.dihedral_func = mathtools.cosine_dihedral
 
         # Pdb filenames
         self.cg3b_pdb_filename = None
@@ -2565,7 +2568,7 @@ class CG3BodySimulation(Simulation):
         '''
         Update harmonic angle
         '''
-        if spring_constant is not None and spring_angle is not None:
+        if spring_constant is not None and dihedral_angle is not None:
             self.dtable.dihedral_coeff.set(dihedral_name, func=self.dihedral_func,
                                            coeff=dict(kappa=spring_constant, theta0=dihedral_angle))
 
@@ -2585,6 +2588,7 @@ class CG3BodySimulation(Simulation):
         '''
         Disable far potentials
         '''
+
         self.harmonic_bond.bond_coeff.set('b-b-far', k=0,
                                           r0=self.sim_params['b-b']['r0'])
 
@@ -2607,6 +2611,7 @@ class CG3BodySimulation(Simulation):
         '''
         Enable far potentials
         '''
+
         self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
                                           r0=self.sim_params['b-b']['r0'])
         self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
