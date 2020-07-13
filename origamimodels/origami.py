@@ -2208,7 +2208,7 @@ class Origami:
                         dihedral_bond_type = "backbone-dihedral-far"
                         angle_bond_type    = "b-b-p-angle-far"
                     elif forward_connection.is_crossover():
-                        dihedral_bond_type = "crosspver-dihedral"
+                        dihedral_bond_type = "crossover-dihedral"
 
                     # Create the bonds
                     if dihedral_bond_type is "backbone-dihedral-near" or dihedral_bond_type is "backbone-dihedral-near":
