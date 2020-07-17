@@ -2208,10 +2208,10 @@ class Origami:
                         dihedral_bond_type = "backbone-dihedral-far"
                         angle_bond_type    = "b-b-p-angle-far"
                     elif forward_connection.is_crossover():
-                        dihedral_bond_type = "crossover-dihedral"
+                        dihedral_bond_type = "cross-dihedral"
 
                     # Create the bonds
-                    if dihedral_bond_type is "backbone-dihedral-near" or dihedral_bond_type is "backbone-dihedral-near":
+                    if dihedral_bond_type == "backbone-dihedral-near" or dihedral_bond_type == "backbone-dihedral-near":
 
                         # Dihedral angles
                         self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
@@ -2241,6 +2241,11 @@ class Origami:
                         self.CG3B_simulation.harmonic_angles[(next_base_id,
                                                               current_base_id,
                                                               current_pair_phosphate_id)] = angle_bond_type
+                    elif dihedral_bond_type == "cross-dihedral":
+                        # Cross-over dihedral
+                        self.CG3B_simulation.harmonic_angles[(current_phosphate_id,
+                                                              current_base_id,
+                                                              next_phosphate_id)]         = dihedral_bond_type
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide

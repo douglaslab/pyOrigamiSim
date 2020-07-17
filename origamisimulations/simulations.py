@@ -1848,10 +1848,9 @@ class CG3BodySimulation(Simulation):
                            'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
                            'lj-b-b':        {'k': 1.0, 'r0': 0.000},
 
-                           'b-b-cross':         {'k': 2000, 'r0': 2.120},                 # Original k: 2000  r0: 2.120
+                           'b-b-cross':         {'k': 2000, 'r0': 2.000},                 # Original k: 2000  r0: 2.120
                            'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
-                           'cross-dihedral':    {'k': 1E4,  'r0': 0.0*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180
-                           'cross-improper':    {'k': 1E4,  'r0': 45.0*np.pi/180},        # Original k: 1E4   r0: 45.0*np.pi/180
+                           'cross-dihedral':    {'k': 1E4,  'r0': 720.0/21*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180
 
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
@@ -2060,7 +2059,7 @@ class CG3BodySimulation(Simulation):
                                                        'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
                                            angle_types=['axis-angle-near', 'b-b-p-angle-near',
                                                         'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
-                                                        'b-b-cross-angle'],
+                                                        'b-b-cross-angle', 'cross-dihedral'],
                                            dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far']
                                            )
 
@@ -2104,10 +2103,6 @@ class CG3BodySimulation(Simulation):
             self.enable_far_potentials()
             self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
@@ -2173,10 +2168,6 @@ class CG3BodySimulation(Simulation):
                 self.enable_far_potentials()
                 self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
@@ -2271,10 +2262,6 @@ class CG3BodySimulation(Simulation):
                 self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
             self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -2487,6 +2474,7 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('cross-dihedral',   k=spring_constant, t0=720/21*np.pi/180)
 
     def update_harmonic_angles(self, spring_constant=1000.0):
         '''
@@ -2500,6 +2488,7 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('cross-dihedral',   k=spring_constant, t0=720/21*np.pi/180)
 
     def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
         '''
@@ -2532,6 +2521,8 @@ class CG3BodySimulation(Simulation):
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
                                             t0=self.sim_params['b-b-cross-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('cross-dihedral', k=self.sim_params['cross-dihedral']['k'],
+                                            t0=self.sim_params['cross-dihedral']['r0'])
 
     def disable_harmonic_angles(self):
         '''
