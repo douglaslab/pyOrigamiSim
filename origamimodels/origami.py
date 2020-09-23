@@ -882,6 +882,7 @@ class Origami:
                     new_forward_nucleotide.coordinates['base']      = current_nucleotide.coordinates['base'].copy()
                     new_forward_nucleotide.origami = self
                     new_forward_nucleotide.oligo   = current_nucleotide.oligo
+                    new_forward_nucleotide.color_rgb = current_nucleotide.color_rgb
 
                     # Update the z-axis for the inserted nucleotide
                     new_forward_nucleotide.coordinates['phosphate'][2] += self.rise_per_bp
@@ -2949,6 +2950,7 @@ class Nucleotide:
         self.insert                       = None      # Insert variable
         self.color                        = None      # color map value [0,1]
         self.color_int                    = None      # hex code as string ('#RRGGBB')
+        self.color_rgb                    = None
         self.coordinates                  = {'base': None, 'phosphate': None}
         self.coordinates_preshift         = {'base': None, 'phosphate': None}
         self.velocities                   = {'base': np.array([0.0, 0.0, 0.0]), 'phosphate': np.array([0.0, 0.0, 0.0])}
