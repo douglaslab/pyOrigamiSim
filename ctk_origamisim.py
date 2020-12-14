@@ -4837,7 +4837,7 @@ def main():
     parser.add_argument("-rbport",  "--rbport", type=int, help="RB TCP port to communicate with VMD-IMD", default=10000)
     parser.add_argument("-skiprbfinal", "--skiprbfinal",  action='store_true', help="Skip the final LJ minimization and langevin run for RB")
 
-    parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize'], default='minimize',
+    parser.add_argument("-cg",  "--cg",       type=str, choices=['single', 'multi', 'minimize', 'short'], default='minimize',
                         help="Coarse grain simulation protocol")
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
@@ -5251,6 +5251,12 @@ def main():
                                                      simulation_steps=args_dict['cgnsteps'],
                                                      final_steps=args_dict['cgfsteps'],
                                                      dt=0.001)
+    elif args_dict['cg'] == 'short':
+        CG3B_simulation.short_protocol(box_scale=args_dict['cgljscale'],
+                                       buffer_distance=args_dict['cgljbuffer'],
+                                       simulation_steps=args_dict['cgnsteps'],
+                                       final_steps=args_dict['cgfsteps'],
+                                       dt=0.001)
 
     if args_dict['vmd']:
         # Kill vmd

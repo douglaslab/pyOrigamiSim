@@ -1850,7 +1850,7 @@ class CG3BodySimulation(Simulation):
                            'b-b-cross':         {'k': 2000, 'r0': 2.000},                 # Original k: 2000  r0: 2.120
                            'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
                            'p-p-cross-angle':   {'k': 1E4,  'r0': 720.0/21*np.pi/180},    # Original k: 1E4   r0: 0.0*np.pi/180
-                           'b-b-cross-dihedral':{'k': 0.0,  'r0': 0.0*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180 
+                           'b-b-cross-dihedral':{'k': 1E7,  'r0': 0.0*np.pi/180},         # Original k: 1E7   r0: 0.0*np.pi/180 
 
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
@@ -2065,6 +2065,46 @@ class CG3BodySimulation(Simulation):
                                                         'b-b-cross-angle', 'p-p-cross-angle'],
                                            dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far', 'b-b-cross-dihedral']
                                            )
+
+    def short_protocol(self, box_scale=1.2, buffer_distance=10.0,
+                       simulation_steps=1e5, final_steps=1e7, dt=0.001):
+        '''
+        Simple folding protocol
+        '''
+        misctools.color_print('CG3B SHORT PROTOCOL')
+
+        # Set box size
+        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
+
+        # Disable far potentials
+        self.disable_far_potentials()
+
+        # Turn on electrostatics repulsion
+        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
+        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
+        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+        # Write PDB output
+        self.update_export_PDB()
+
+        try:
+            # Enable far potentials
+            misctools.color_print('CG3B FAR POTENTIALS ON')
+            self.enable_far_potentials()
+            self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
+            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
+
+            # Finally go for a longer run
+            misctools.color_print('CG3B FINAL LONG STEP')
+            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
+            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
+
+            # Write PDB output
+            self.update_export_PDB()
+
+        except RuntimeError as err:
+            # Catch error
+            self.catch_sim_error(err)
 
     def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
                              simulation_steps=1e5, final_steps=1e7, dt=0.001):
