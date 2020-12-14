@@ -12,7 +12,6 @@ import os
 import math
 import numpy as np
 import gsd.hoomd
-import shutil
 
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
 from hoomd import md
