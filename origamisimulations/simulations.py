@@ -12,7 +12,6 @@ import os
 import math
 import numpy as np
 import gsd.hoomd
-import shutil
 
 from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
 from hoomd import md
@@ -1848,10 +1847,10 @@ class CG3BodySimulation(Simulation):
                            'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
                            'lj-b-b':        {'k': 1.0, 'r0': 0.000},
 
-                           'b-b-cross':         {'k': 2000, 'r0': 2.120},                 # Original k: 2000  r0: 2.120
+                           'b-b-cross':         {'k': 2000, 'r0': 2.000},                 # Original k: 2000  r0: 2.120
                            'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
-                           'cross-dihedral':    {'k': 1E4,  'r0': 0.0*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180
-                           'cross-improper':    {'k': 1E4,  'r0': 45.0*np.pi/180},        # Original k: 1E4   r0: 45.0*np.pi/180
+                           'p-p-cross-angle':   {'k': 1E4,  'r0': 720.0/21*np.pi/180},    # Original k: 1E4   r0: 0.0*np.pi/180
+                           'b-b-cross-dihedral':{'k': 0.0,  'r0': 0.0*np.pi/180},         # Original k: 1E4   r0: 0.0*np.pi/180 
 
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
@@ -1939,6 +1938,9 @@ class CG3BodySimulation(Simulation):
                 # Get energy
                 potential_energy = self.mode_minimize_fire.get_energy()
                 misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
+
+                # Get dihedral energy
+                misctools.color_print('DIHEDRAL ENERGY: %e' % (self.get_dihedral_energy()), background_color='on_blue')
 
                 # Get LJ Energy
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
@@ -2060,8 +2062,8 @@ class CG3BodySimulation(Simulation):
                                                        'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
                                            angle_types=['axis-angle-near', 'b-b-p-angle-near',
                                                         'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
-                                                        'b-b-cross-angle'],
-                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far']
+                                                        'b-b-cross-angle', 'p-p-cross-angle'],
+                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far', 'b-b-cross-dihedral']
                                            )
 
     def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
@@ -2077,8 +2079,8 @@ class CG3BodySimulation(Simulation):
         # Disable far potentials
         self.disable_far_potentials()
 
-        # Disable dihedrals
-        self.disable_harmonic_dihedrals()
+        # Disable near backbone dihedrals
+        self.disable_near_backbone_dihedrals()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2090,9 +2092,9 @@ class CG3BodySimulation(Simulation):
 
         try:
             for i in range(num_steps):
-                # Enable dihedrals
+                # Enable near backbone dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
-                self.enable_harmonic_dihedrals()
+                self.enable_near_backbone_dihedrals()
 
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
@@ -2104,10 +2106,6 @@ class CG3BodySimulation(Simulation):
             self.enable_far_potentials()
             self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             # Finally go for a longer run
             misctools.color_print('CG3B FINAL LONG STEP')
@@ -2134,8 +2132,8 @@ class CG3BodySimulation(Simulation):
         # Disable far potentials
         self.disable_far_potentials()
 
-        # Disable dihedrals
-        self.disable_harmonic_dihedrals()
+        # Disable near backbone dihedrals
+        self.disable_near_backbone_dihedrals()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2148,16 +2146,16 @@ class CG3BodySimulation(Simulation):
         try:
             for i in range(num_steps):
 
-                # 1. Disable harmonic dihedrals
+                # 1. Disable near backbone dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
-                self.disable_harmonic_dihedrals()
+                self.disable_near_backbone_dihedrals()
 
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
 
-                # 2. Enable harmonic dihedrals
+                # 2. Enable near backbone dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
-                self.enable_harmonic_dihedrals()
+                self.enable_near_backbone_dihedrals()
 
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
                 misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
@@ -2173,10 +2171,6 @@ class CG3BodySimulation(Simulation):
                 self.enable_far_potentials()
                 self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
                 self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
@@ -2211,8 +2205,8 @@ class CG3BodySimulation(Simulation):
         # Disable far potentials
         self.disable_far_potentials()
 
-        # Disable dihedrals
-        self.disable_harmonic_dihedrals()
+        # Disable near backbone dihedrals
+        self.disable_near_backbone_dihedrals()
 
         # Turn on electrostatics repulsion
         misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
@@ -2225,9 +2219,9 @@ class CG3BodySimulation(Simulation):
         try:
             for i in range(num_steps):
 
-                # 1.Disable harmonic dihedrals
+                # 1.Disable near backbone dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
-                self.disable_harmonic_dihedrals()
+                self.disable_near_backbone_dihedrals()
 
                 self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
                 self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -2237,9 +2231,9 @@ class CG3BodySimulation(Simulation):
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
 
-                # 2. Enable harmonic dihedrals
+                # 2. Enable near backbone dihedrals
                 misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
-                self.enable_harmonic_dihedrals()
+                self.enable_near_backbone_dihedrals()
 
                 self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
                 self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
@@ -2271,10 +2265,6 @@ class CG3BodySimulation(Simulation):
                 self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
                 self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
                 self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            # Turn off b-b-cross bonds
-            misctools.color_print('b-b-cross OFF')
-            self.disable_bb_potentials()
 
             self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
             self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
@@ -2342,6 +2332,12 @@ class CG3BodySimulation(Simulation):
         Get lj energy
         '''
         return self.lj_potential.get_energy(self.final_group)
+
+    def get_dihedral_energy(self):
+        '''
+        Get dihedral energy
+        '''
+        return self.dtable.get_energy(self.final_group)
 
     def set_lj_potentials(self):
         '''
@@ -2487,6 +2483,7 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
 
     def update_harmonic_angles(self, spring_constant=1000.0):
         '''
@@ -2500,6 +2497,7 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
 
     def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
         '''
@@ -2532,6 +2530,8 @@ class CG3BodySimulation(Simulation):
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
                                             t0=self.sim_params['b-b-cross-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('p-p-cross-angle', k=self.sim_params['p-p-cross-angle']['k'],
+                                            t0=self.sim_params['p-p-cross-angle']['r0'])
 
     def disable_harmonic_angles(self):
         '''
@@ -2554,6 +2554,8 @@ class CG3BodySimulation(Simulation):
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=0.0))
 
     def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
@@ -2563,6 +2565,8 @@ class CG3BodySimulation(Simulation):
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=0.0))
 
     def update_harmonic_dihedral(self, dihedral_name, spring_constant=None, dihedral_angle=None):
         '''
@@ -2583,6 +2587,9 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['b-b-cross-dihedral']['k'],
+                                                  theta0=self.sim_params['b-b-cross-dihedral']['r0']))
 
     def disable_far_potentials(self):
         '''
@@ -2641,6 +2648,22 @@ class CG3BodySimulation(Simulation):
         Enable harmonic dihedrals
         '''
         self.dtable.enable()
+
+    def disable_near_backbone_dihedrals(self):
+        '''
+        Disable near-backbone dihedrals
+        '''
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
+                                       coeff=dict(kappa=0.0,
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+
+    def enable_near_backbone_dihedrals(self):
+        '''
+        Disable near-backbone dihedrals
+        '''
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
 
