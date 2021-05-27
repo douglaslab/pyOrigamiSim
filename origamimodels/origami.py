@@ -2291,9 +2291,12 @@ class Origami:
                     elif forward_connection.is_far_dsDNA_connection():
                         dihedral_bond_type = "backbone-dihedral-far"
                         angle_bond_type    = "b-b-p-angle-far"
+                    elif forward_connection.is_crossover():
+                        dihedral_bond_type = "b-b-cross-dihedral"
+                        angle_bond_type    = "p-p-cross-angle"
 
                     # Create the bonds
-                    if dihedral_bond_type is not None and angle_bond_type is not None:
+                    if dihedral_bond_type == "backbone-dihedral-near" or dihedral_bond_type == "backbone-dihedral-near":
 
                         # Dihedral angles
                         self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
@@ -2323,6 +2326,20 @@ class Origami:
                         self.CG3B_simulation.harmonic_angles[(next_base_id,
                                                               current_base_id,
                                                               current_pair_phosphate_id)] = angle_bond_type
+                    elif dihedral_bond_type == "b-b-cross-dihedral":
+                        # Cross-over dihedral
+                        # Get the simulation particle ids
+                        previous_base_id   = current_nucleotide.reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                        next2_base_id      = next_nucleotide.forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                        self.CG3B_simulation.harmonic_angles[(current_phosphate_id,
+                                                              current_base_id,
+                                                              next_phosphate_id)]       = angle_bond_type
+
+                        self.CG3B_simulation.harmonic_dihedrals[(previous_base_id,
+                                                                 current_base_id,
+                                                                 next_base_id,
+                                                                 next2_base_id)]        = dihedral_bond_type
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
