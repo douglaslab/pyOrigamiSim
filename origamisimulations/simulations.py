@@ -1399,6 +1399,10 @@ class RigidBodySimulation(Simulation):
             self.update_gauss_potentials(sigma=10, epsilon=100.0)
             self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
 
+            misctools.color_print('GAUSS EPSILON: %.1f' % (1000.0))
+            self.update_gauss_potentials(sigma=10, epsilon=1000.0)
+            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+
             self.disable_gauss_potentials()
 
             # RB final steps
@@ -1824,37 +1828,52 @@ class CG3BodySimulation(Simulation):
         # Initialize the parent simulation class
         super().__init__()
 
-        # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-p-cross': {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-p-soft':  {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-b': {'k': 1000,       'r0': 1.000},     # Original k:1000
-                           'b-b': {'k': 1000,       'r0': 0.332},     # Original k:1000
+        # Independent parameters
+        self.dna_r = 1.0                                # Original:  1.0
+        self.dna_a = 0.3                                # Original:  0.3
+        self.dna_gamma = 360/10.50*np.pi/180            # Originial: 10.50       
+        self.dna_alpha = 130.0*np.pi/180
+        self.nick_factor = 0.01
 
-                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500   r0: np.pi
-                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original k: 1000  r0: 120*np.pi/180
+        # Dependent parameters
+        self.dna_pp = np.sqrt(2*self.dna_r**2*(1-np.cos(self.dna_gamma))+self.dna_a**2)
+        self.dna_hh = 2.12*self.dna_r
+        self.dna_el = self.dna_r
+
+        # Keep the default simulation parameters
+        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': self.dna_pp},     # Original k:1000, r0:0.676
+                           'p-p-cross': {'k': 1000, 'r0': self.dna_pp},     # Original k:1000
+                           'p-p-soft':  {'k': 1000, 'r0': self.dna_pp},     # Original k:1000
+                           'p-b': {'k': 1000,       'r0': self.dna_r},      # Original k:1000
+                           'b-b': {'k': 1000,       'r0': self.dna_a},      # Original k:1000, r0:0.332
+
+                           'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 500   r0: np.pi
+                           'p-b-p-angle': {'k': 1000, 'r0': self.dna_alpha},  # Original k: 1000  r0: 120*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 1E4, 'r0': 720.0/21*np.pi/180},   # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
+                           'backbone-dihedral': {'k': 10000, 'r0': self.dna_gamma},     # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
                                                                                         #   k:300 (axis-angle:1000)-harm
                                                                                         #   k:500 (axis-angle:1000)-harm
                                                                                         # * k:1E6 (axis-angle:500)-gauss75
                                                                                         # * k:1E6 (axis-angle:500)-cosine1
                                                                                         # * k:1E4 (axis-angle:500)-cosine1
+                           'axis-angle-nick': {'k': 1000*self.nick_factor, 'r0': np.pi},
+                           'b-b-p-angle-nick': {'k': 1000*self.nick_factor, 'r0': 0.5*np.pi},
+                           'backbone-dihedral-nick': {'k': 10000*self.nick_factor, 'r0': self.dna_gamma},
 
-                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-b-b':        {'k': 1.0, 'r0': 0.000},
+                           'lj-p-p-intrin': {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
+                           'lj-p-p-inter':  {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
+                           'lj-p-b':        {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
+                           'lj-b-b':        {'k': 1.0, 'r0': self.dna_pp},
 
-                           'b-b-cross':         {'k': 2000, 'r0': 2.000},                 # Original k: 2000  r0: 2.120
-                           'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
-                           'p-p-cross-angle':   {'k': 1E4,  'r0': 720.0/21*np.pi/180},    # Original k: 1E4   r0: 0.0*np.pi/180
-                           'b-b-cross-dihedral':{'k': 1E7,  'r0': 0.0*np.pi/180},         # Original k: 1E7   r0: 0.0*np.pi/180 
+                           'b-b-cross':         {'k': 1000,  'r0': self.dna_hh},        # Original k: 2000  r0: 2.120
+                           'b-b-cross-angle':   {'k': 1000,  'r0': 0.5*np.pi},         # Original k: 2000  r0: 0.5*np.pi
+                           'p-p-cross-angle':   {'k': 1000,  'r0': self.dna_gamma},    # Original k: 1E4   r0: 0.0*np.pi/180
+                           'b-b-cross-dihedral':{'k': 1000,  'r0': 0.0*np.pi/180},     # Original k: 1E7   r0: 0.0*np.pi/180 
 
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
-                           'el-p-p':        {'k': 1.0, 'r0': 1.000}}  # Original k:1 r0:1.00
+                           'el-p-p':        {'k': 1.0, 'r0': self.dna_el}}  # Original k:1 r0:1.00
 
         # Integrator parameters
         self.nve = {True: None, False: None}
@@ -1867,11 +1886,25 @@ class CG3BodySimulation(Simulation):
         self.unit_steps = 1e3
 
         # Dihedral function
-        self.dihedral_func = mathtools.cosine_dihedral
+        self.dihedral_func = mathtools.harmonic_dihedral
 
         # Pdb filenames
         self.cg3b_pdb_filename = None
         self.full_pdb_filename = None
+
+    def parameter_sweep(self, sim_params):
+        '''
+        Do a parameter sweep and save final configuration corresponding to a parameter set in subfolder
+        '''
+
+    def set_nickfactor(self, nick_factor=0.01):
+        '''
+        Set the nick factor and update relevant parameters
+        '''
+        self.nick_factor = nick_factor
+        self.sim_params['axis-angle-nick']['k'] = self.nick_factor*self.sim_params['axis-angle']['k']
+        self.sim_params['b-b-p-angle-nick']['k'] = self.nick_factor*self.sim_params['b-b-p-angle']['k']
+        self.sim_params['backbone-dihedral-nick']['k'] = self.nick_factor*self.sim_params['backbone-dihedral']['k']
 
     def update_export_PDB(self):
         '''
@@ -2061,9 +2094,14 @@ class CG3BodySimulation(Simulation):
                                                        'p-p-soft-far', 'p-p-soft-near', 'p-p-cross', 
                                                        'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
                                            angle_types=['axis-angle-near', 'b-b-p-angle-near',
-                                                        'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
+                                                        'axis-angle-near-nick', 'b-b-p-angle-near-nick',
+                                                        'axis-angle-far', 'b-b-p-angle-far',
+                                                        'axis-angle-far-nick', 'b-b-p-angle-far-nick',
+                                                        'p-b-p-angle', 
                                                         'b-b-cross-angle', 'p-p-cross-angle'],
-                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far', 'b-b-cross-dihedral']
+                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far',
+                                                           'backbone-dihedral-near-nick', 'backbone-dihedral-far-nick', 
+                                                           'b-b-cross-dihedral']
                                            )
 
     def short_protocol(self, box_scale=1.2, buffer_distance=10.0,
@@ -2518,9 +2556,13 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
         self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
         self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
@@ -2532,9 +2574,13 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
         self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
+        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',   k=spring_constant, t0=np.pi)
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick',  k=spring_constant, t0=0.5*np.pi)
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
         self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
@@ -2562,11 +2608,23 @@ class CG3BodySimulation(Simulation):
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=self.sim_params['b-b-p-angle']['k'],
                                             t0=self.sim_params['b-b-p-angle']['r0'])
 
+        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=self.sim_params['axis-angle-nick']['k'],
+                                            t0=self.sim_params['axis-angle-nick']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
+                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
+
         self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
                                             t0=self.sim_params['axis-angle']['r0'])
 
         self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
                                             t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=self.sim_params['axis-angle-nick']['k'],
+                                            t0=self.sim_params['axis-angle-nick']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
+                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
 
         self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
                                             t0=self.sim_params['b-b-cross-angle']['r0'])
@@ -2592,8 +2650,13 @@ class CG3BodySimulation(Simulation):
         self.dtable = md.dihedral.table(width=10000)
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        
         self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=0.0))
 
@@ -2603,8 +2666,14 @@ class CG3BodySimulation(Simulation):
         '''
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
+        
         self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
                                        coeff=dict(kappa=spring_constant, theta0=0.0))
 
@@ -2624,9 +2693,17 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+        
         self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+        
         self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
                                        coeff=dict(kappa=self.sim_params['b-b-cross-dihedral']['k'],
                                                   theta0=self.sim_params['b-b-cross-dihedral']['r0']))
@@ -2654,6 +2731,15 @@ class CG3BodySimulation(Simulation):
                                        coeff=dict(kappa=0,
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
 
+        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=0,
+                                            t0=self.sim_params['axis-angle']['r0'])
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=0,
+                                            t0=self.sim_params['b-b-p-angle']['r0'])
+
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=0,
+                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+
     def enable_far_potentials(self):
         '''
         Enable far potentials
@@ -2677,6 +2763,16 @@ class CG3BodySimulation(Simulation):
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
 
+        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=self.sim_params['axis-angle-nick']['k'],
+                                            t0=self.sim_params['axis-angle-nick']['r0'])
+
+        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
+                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
+
+        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+
     def disable_harmonic_dihedrals(self):
         '''
         Disable harmonic dihedrals
@@ -2696,6 +2792,9 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=0.0,
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=0.0,
+                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
 
     def enable_near_backbone_dihedrals(self):
         '''
@@ -2704,6 +2803,9 @@ class CG3BodySimulation(Simulation):
         self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
                                        coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
                                                   theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
+                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
+                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
 

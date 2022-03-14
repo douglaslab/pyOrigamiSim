@@ -39,7 +39,7 @@ class Origami:
 
         # Geometrical parameters
         self.rise_per_bp                   =  1.00
-        self.angle_per_bp                  =  34.3/180.0*np.pi
+        self.angle_per_bp                  =  360.0/10.5*np.pi/180
 
         self.null_nucleotides_list         = []
 
@@ -2203,15 +2203,28 @@ class Origami:
                     if forward_connection.is_near_dsDNA_connection():
                         dihedral_bond_type = "backbone-dihedral-near"
                         angle_bond_type    = "b-b-p-angle-near"
+
+                        # Check if nick
+                        if forward_connection.is_nick():
+                            dihedral_bond_type += "-nick"
+                            angle_bond_type += "-nick"
                     elif forward_connection.is_far_dsDNA_connection():
                         dihedral_bond_type = "backbone-dihedral-far"
                         angle_bond_type    = "b-b-p-angle-far"
+
+                        # Check if nick
+                        if forward_connection.is_nick():
+                            dihedral_bond_type += "-nick"
+                            angle_bond_type += "-nick"
                     elif forward_connection.is_crossover():
                         dihedral_bond_type = "b-b-cross-dihedral"
                         angle_bond_type    = "p-p-cross-angle"
 
                     # Create the bonds
-                    if dihedral_bond_type == "backbone-dihedral-near" or dihedral_bond_type == "backbone-dihedral-near":
+                    if(dihedral_bond_type == "backbone-dihedral-near" or 
+                       dihedral_bond_type == "backbone-dihedral-far" or
+                       dihedral_bond_type == "backbone-dihedral-near-nick" or
+                       dihedral_bond_type == "backbone-dihedral-far-nick"):
 
                         # Dihedral angles
                         self.CG3B_simulation.harmonic_dihedrals[(current_phosphate_id,
@@ -2291,8 +2304,16 @@ class Origami:
                         # Add the base-base-base bond to dictionary
                         axis_bond_type = "axis-angle-near"
 
+                        # Check if nick
+                        if forward_connection.is_nick() or reverse_connection.is_nick():
+                            axis_bond_type += "-nick"
+
                     elif forward_connection.is_dsDNA_connection() and reverse_connection.is_dsDNA_connection():
                         axis_bond_type = "axis-angle-far"
+
+                        # Check if nick
+                        if forward_connection.is_nick() or reverse_connection.is_nick():
+                            axis_bond_type += "-nick"
 
                     elif(forward_connection.is_crossover() and
                          reverse_connection.next_nucleotide.nucleotide_group.is_dsDNA()):
@@ -2549,6 +2570,7 @@ class Connection:
         self.crossover_distance       = 1.5
 
         self.p_p_distance             = None
+        self.nick                     = False
 
     def determine_p_p_distance(self):
         '''
@@ -2623,6 +2645,13 @@ class Connection:
             return True
         else:
             return False
+
+    def is_nick(self):
+        # Get pair nucleotide of the next nucleotide
+        current_nucleotide_pair = self.current_nucleotide.pair_nucleotide
+        if self.is_dsDNA_connection() and current_nucleotide_pair.reverse_connection is None:
+            self.nick = True
+        return self.nick
 
     def is_rigid(self):
         return self.type == 'rigid'
