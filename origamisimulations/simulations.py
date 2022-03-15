@@ -1389,19 +1389,15 @@ class RigidBodySimulation(Simulation):
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
             self.set_gauss_potentials(sigma=10, epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=2*simulation_steps)
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
             self.update_gauss_potentials(sigma=10, epsilon=10.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=2*simulation_steps)
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
             self.update_gauss_potentials(sigma=10, epsilon=100.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (1000.0))
-            self.update_gauss_potentials(sigma=10, epsilon=1000.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.minimize(time_step=0.0001, nve_steps=2*simulation_steps)
 
             self.disable_gauss_potentials()
 
