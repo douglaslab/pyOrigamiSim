@@ -86,6 +86,9 @@ def main():
     parser.add_argument("-nosim", "--nosimulation",  action='store_true',
                         help="Do not perform the simulation")
 
+    parser.add_argument("-nodihedral", "--nodihedral",  action='store_true',
+                        help="Do not have backbone dihedral potential")
+
     args = parser.parse_args()
 
     # Prepare args dict
@@ -123,7 +126,8 @@ def main():
                  'rbport':      args.rbport,
                  'cgport':      args.cgport,
                  'fullatom':    args.fullatom,
-                 'nosimulation':args.nosimulation
+                 'nosimulation':args.nosimulation,
+                 'nodihedral':  args.nodihedral
                  }
 
     # Read config file
@@ -143,6 +147,11 @@ def main():
     rb_sim_parameters    = misctools.parse_sim_parameters(args_dict['rbparams'])
     cg3b_sim_parameters  = misctools.parse_sim_parameters(args_dict['cgparams'])
 
+    # No dihedral
+    if args_dict['nodihedral']:
+        cg3b_sim_parameters['backbone-dihedral'] = {'k': 0}
+        cg3b_sim_parameters['backbone-dihedral-nick'] = {'k': 0}
+        
     # Initialize cadnano
     app = cadnano.app()
     doc = app.document = Document()

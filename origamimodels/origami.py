@@ -39,7 +39,7 @@ class Origami:
 
         # Geometrical parameters
         self.rise_per_bp                   =  1.00
-        self.angle_per_bp                  =  360.0/10.5*np.pi/180
+        self.angle_per_bp                  =  360.0/10.1*np.pi/180 # Original 10.1
 
         self.null_nucleotides_list         = []
 

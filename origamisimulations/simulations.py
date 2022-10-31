@@ -1827,9 +1827,9 @@ class CG3BodySimulation(Simulation):
         # Independent parameters
         self.dna_r = 1.0                                # Original:  1.0
         self.dna_a = 0.3                                # Original:  0.3
-        self.dna_gamma = 360/10.50*np.pi/180            # Originial: 10.50       
-        self.dna_alpha = 130.0*np.pi/180
-        self.nick_factor = 0.01
+        self.dna_gamma = 360/10.1*np.pi/180             # Original: 10.1       
+        self.dna_alpha = 120.0*np.pi/180                # Original: 120
+        self.nick_factor = 0.01                         # Original: 0.01
 
         # Dependent parameters
         self.dna_pp = np.sqrt(2*self.dna_r**2*(1-np.cos(self.dna_gamma))+self.dna_a**2)
@@ -1843,11 +1843,11 @@ class CG3BodySimulation(Simulation):
                            'p-b': {'k': 1000,       'r0': self.dna_r},      # Original k:1000
                            'b-b': {'k': 1000,       'r0': self.dna_a},      # Original k:1000, r0:0.332
 
-                           'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 500   r0: np.pi
+                           'axis-angle':  {'k': 1000, 'r0': np.pi},           # Original k: 1000  r0: np.pi
                            'p-b-p-angle': {'k': 1000, 'r0': self.dna_alpha},  # Original k: 1000  r0: 120*np.pi/180
                            'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
 
-                           'backbone-dihedral': {'k': 10000, 'r0': self.dna_gamma},     # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
+                           'backbone-dihedral': {'k': 1000, 'r0': self.dna_gamma},      # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
                                                                                         #   k:300 (axis-angle:1000)-harm
                                                                                         #   k:500 (axis-angle:1000)-harm
                                                                                         # * k:1E6 (axis-angle:500)-gauss75
@@ -1855,17 +1855,17 @@ class CG3BodySimulation(Simulation):
                                                                                         # * k:1E4 (axis-angle:500)-cosine1
                            'axis-angle-nick': {'k': 1000*self.nick_factor, 'r0': np.pi},
                            'b-b-p-angle-nick': {'k': 1000*self.nick_factor, 'r0': 0.5*np.pi},
-                           'backbone-dihedral-nick': {'k': 10000*self.nick_factor, 'r0': self.dna_gamma},
+                           'backbone-dihedral-nick': {'k': 1000*self.nick_factor, 'r0': self.dna_gamma},
 
                            'lj-p-p-intrin': {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
                            'lj-p-p-inter':  {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
                            'lj-p-b':        {'k': 1.0, 'r0': self.dna_pp},  # Original k:1 r0:0.68
                            'lj-b-b':        {'k': 1.0, 'r0': self.dna_pp},
 
-                           'b-b-cross':         {'k': 1000,  'r0': self.dna_hh},        # Original k: 2000  r0: 2.120
+                           'b-b-cross':         {'k': 1000,  'r0': self.dna_hh},       # Original k: 2000  r0: 2.120
                            'b-b-cross-angle':   {'k': 1000,  'r0': 0.5*np.pi},         # Original k: 2000  r0: 0.5*np.pi
                            'p-p-cross-angle':   {'k': 1000,  'r0': self.dna_gamma},    # Original k: 1E4   r0: 0.0*np.pi/180
-                           'b-b-cross-dihedral':{'k': 1000,  'r0': 0.0*np.pi/180},     # Original k: 1E7   r0: 0.0*np.pi/180 
+                           'b-b-cross-dihedral':{'k': 1000,   'r0': 0.0*np.pi/180},     # Original k: 1E7   r0: 0.0*np.pi/180 
 
                            'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
 
