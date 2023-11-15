@@ -40,6 +40,7 @@ export LD_LIBRARY_PATH=/usr/local/cuda-8.0/lib64:$LD_LIBRARY_PATH
 - Uncheck `Automatic Graphics Switching` in `Energy Saver` in `System Preferences`.
 - Have eGPU installed using [automate-eGPU](https://github.com/goalque/automate-eGPU).
 
+
 #### OVITO Build instructions on Ubuntu 16.04
 - Install the dependencies.<br>
 
@@ -64,5 +65,5 @@ cmake -DOVITO_BUILD_DOCUMENTATION=ON \
 ```
 - Compile source.<br>
 `make -j20`
+
 - Add `build/bin` to `PATH`.
- 
