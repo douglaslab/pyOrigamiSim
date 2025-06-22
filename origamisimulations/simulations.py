@@ -5,15 +5,19 @@
 # @Link    : http://example.org
 # @Version : $Id$
 
+from re import S
 import sys
 import subprocess
 import datetime
 import os
 import math
+from tkinter import TRUE
 import numpy as np
 import gsd.hoomd
+import hoomd
+import itertools
 
-from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
+from hoomd import data
 from hoomd import md
 
 import origamitools.misctools as misctools
@@ -93,6 +97,14 @@ class Simulation:
         # Temperature for langevin dynamics
         self.kT_langevin             = 1.0
 
+        # Simulation device mode
+        self.device_mode             = 'gpu'
+        self.device                  = None
+        self.simulation              = None
+
+        # Integrator
+        self.integrator              = None
+
     def set_temperature(self, kT=1.0):
 
         '''
@@ -140,7 +152,7 @@ class Simulation:
         current_seconds = datetime.datetime.timestamp(datetime.datetime.now())
         os.environ['HOOMD_WALLTIME_STOP'] = "%f" % (current_seconds+wall_time*3600)
 
-    def make_init_xml(self, init_xml_file):
+    def deprecated_make_init_xml(self, init_xml_file):
         '''
         Write xml init for VMD IMD connection
         '''
@@ -148,9 +160,9 @@ class Simulation:
         self.init_xml_file = init_xml_file
 
         # Write the init xml file
-        self.xml = deprecated.dump.xml(group=group.all(), filename=init_xml_file, vis=True)
+        self.xml = deprecated.dump.xml(group=hoomd.filter.All(), filename=init_xml_file, vis=True)
 
-    def set_imd(self, imd_port=10000, imd_rate=1000, imd_period=1, imd_pause=False):
+    def deprecated_set_imd(self, imd_port=10000, imd_rate=1000, imd_period=1, imd_pause=False):
         '''
         Set IMD connection for realtime VMD visualization
         '''
@@ -160,31 +172,31 @@ class Simulation:
         # Set imd connection
         self.imd = analyze.imd(port=imd_port, rate=imd_rate, period=imd_period, pause=imd_pause)
 
-    def enable_imd(self):
+    def deprecated_enable_imd(self):
         '''
         Enable IMD analyzer
         '''
         self.imd.enable()
 
-    def disable_imd(self):
+    def deprecated_disable_imd(self):
         '''
         Disable IMD analyzer
         '''
         self.imd.disable()
 
-    def set_logger(self, log_file=None, log_period=1000):
+    def deprecated_set_logger(self, log_file=None, log_period=1000):
         '''
         Set log analyzer to store energies
         '''
         self.logger = analyze.log(filename=log_file, quantities=['potential_energy'], period=log_period)
 
-    def enable_logger(self):
+    def deprecated_enable_logger(self):
         '''
         Enable logger
         '''
         self.logger.enable()
 
-    def disable_logger(self):
+    def deprecated_disable_logger(self):
         '''
         Disable logger
         '''
@@ -225,7 +237,7 @@ class Simulation:
         '''
 
         # Get box volume
-        self.box_volume = self.system.box.get_volume()
+        self.box_volume = self.simulation.state.get_snapshot().configuration.box.get_volume()
 
         # Get particle volume
         self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters))**3)
@@ -276,9 +288,11 @@ class Simulation:
         '''
         Set cube box
         '''
-        new_box = data.boxdim(Lx=L, Ly=L, Lz=L)
-        self.system.box = new_box
-
+        self.current_snapshot = self.simulation.state.get_snapshot()
+        new_box = [L, L, L]
+        self.current_snapshot.configuration.box = new_box
+        self.simulation.state.set_snapshot(self.current_snapshot)
+        
     def get_dimensions(self):
         '''
         Get current dimensions
@@ -295,7 +309,8 @@ class Simulation:
         '''
         Determine system dimensions in x,y,z
         '''
-        self.current_particle_positions = np.array([particle.position for particle in self.system.particles])
+        self.current_snapshot = self.simulation.state.get_snapshot()
+        self.current_particle_positions = np.array([position for position in self.current_snapshot.particles.position])
 
         # Get the maximum dimensions
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
@@ -309,8 +324,8 @@ class Simulation:
         Set particle diameter
         '''
         # Fix diameters for visualization
-        for i in range(0, len(self.system.particles)):
-            self.system.particles[i].diameter = self.particle_diameters[i]
+        for i in range(0, self.snapshot.particles.N):
+            self.snapshot.particles.diameter[i] = self.particle_diameters[i]
 
     def initialize_velocities(self, kT=1.0):
         '''
@@ -337,22 +352,22 @@ class Simulation:
         '''
         Expand box
         '''
-        old_Lx = self.system.box.Lx
-        old_Ly = self.system.box.Ly
-        old_Lz = self.system.box.Lz
+        old_Lx = self.snapshot.configuration.box[0]
+        old_Ly = self.snapshot.configuration.box[1]
+        old_Lz = self.snapshot.configuration.box[2]
 
-        new_box = data.boxdim(Lx=scale*old_Lx, Ly=scale*old_Ly, Lz=scale*old_Lz)
-        self.system.box = new_box
+        new_box = [scale*old_Lx, scale*old_Ly, scale*old_Lz]
+        self.snapshot.configuration.box = new_box
 
-        misctools.color_print('New box dimensions are: %d-%d-%d nm' % (new_box.Lx, new_box.Ly, new_box.Lz))
+        misctools.color_print('New box dimensions are: %d-%d-%d nm' % (new_box[0], new_box[1], new_box[2]))
 
     def expand_simulation(self, scale=2.0):
         '''
         Expand the simulation by scale
         '''
         # 1. Expand particle positions
-        for particle in self.system.particles:
-            particle.position = np.array([scale, scale, 1])*np.array(particle.position)
+        for i in range(0, self.snapshot.particles.N):
+            self.snapshot.particles.position[i] = np.array([scale, scale, 1])*np.array(self.snapshot.particles.position[i])
 
         # 2. Update box size
         self.expand_box(scale)
@@ -361,59 +376,63 @@ class Simulation:
         '''
         Create wall group
         '''
-        self.wallstructure        = md.wall.group()
+        self.walls = []
 
     def add_sphere_wall(self, radius=60):
         '''
         Add sphere wall
         '''
-        self.wallstructure.add_sphere(r=radius, origin=(0, 0, 0))
+        self.walls.append(hoomd.wall.Sphere(radius=radius, origin=(0, 0, 0)))
 
     def add_cube_wall(self, L):
         '''
         Add a cube wall
         '''
-        self.wallstructure.add_plane(origin=(0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0.5*L, 0, 0), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(-0.5*L, 0, 0), normal=(0, 0, 0), open=True))
 
-        self.wallstructure.add_plane(origin=(0, 0.5*L, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -0.5*L, 0), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0.5*L, 0), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(0, -0.5*L, 0), normal=(0, 0, 0), open=True))
 
-        self.wallstructure.add_plane(origin=(0, 0, 0.5*L), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -0.5*L), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0, 0.5*L), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0, -0.5*L), normal=(0, 0, 0), open=True))
 
     def add_cuboid_wall(self, Lx, Ly, Lz):
         '''
         Add a cuboid wall
         '''
-        self.wallstructure.add_plane(origin=(0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0.5*Lx, 0, 0), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(-0.5*Lx, 0, 0), normal=(0, 0, 0), open=True))
 
-        self.wallstructure.add_plane(origin=(0, 0.5*Ly, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -0.5*Ly, 0), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0.5*Ly, 0), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(0, -0.5*Ly, 0), normal=(0, 0, 0), open=True))
 
-        self.wallstructure.add_plane(origin=(0, 0, 0.5*Lz), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -0.5*Lz), normal=(0, 0, 0), inside=True)
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0, 0.5*Lz), normal=(0, 0, 0), open=True))
+        self.walls.append(hoomd.wall.Plane(origin=(0, 0, -0.5*Lz), normal=(0, 0, 0), open=True))
 
     def delete_sphere_wall(self):
         '''
         Delete the sphere wall
         '''
-        self.wallstructure.del_sphere(0)
+        self.walls.pop(0)
 
     def set_sphere_wall(self, radius):
         '''
         Create a lj sphere wall
         '''
-        self.wallstructure.spheres[0].r = radius
+        self.walls[0].radius = radius
 
     def set_wall_potential(self, r_cut=10, sigma=3.0, epsilon=1.0):
         '''
         Set wall potential
         '''
-        self.nl_wall          = md.nlist.cell()
-        self.wall_force_gauss = md.wall.gauss(self.wallstructure, r_cut=r_cut)
-        self.wall_force_gauss.force_coeff.set(self.particle_types, epsilon=1.0, sigma=3.0)
+
+        self.wall_force_gauss= hoomd.md.external.wall.Gaussian(walls=self.walls)
+        self.wall_force_gauss.params[self.particle_types] = {
+            "epsilon": 1.0,
+            "sigma": 3.0,
+            "r_cut": r_cut,
+        }
 
     def update_wall_potential(self, sigma=3.0, epsilon=1.0):
         '''
@@ -448,18 +467,19 @@ class Simulation:
         # Initialize bond sdistances
         self.bond_distances = {}
 
-        for bond in self.system.bonds:
-            particle_id_a = bond.a
-            particle_id_b = bond.b
-            bond_type     = bond.type
+        for i in range(len(self.simulation.state.get_snapshot().bonds.group)):
+            particle_id_a = self.simulation.state.get_snapshot().bonds.group[i][0]
+            particle_id_b = self.simulation.state.get_snapshot().bonds.group[i][1]
+            bond_type     = self.simulation.state.get_snapshot().bonds.typeid[i]
+            
 
             # Initialize the distance list for the bond type if necessary
             if bond_type not in self.bond_distances:
                 self.bond_distances[bond_type] = {}
 
             # Get particle positions and measure the distance
-            particle_pos_a = self.system.particles[particle_id_a].position
-            particle_pos_b = self.system.particles[particle_id_b].position
+            particle_pos_a = self.simulation.state.get_snapshot().particles.position[particle_id_a]
+            particle_pos_b = self.simulation.state.get_snapshot().particles.position[particle_id_b]
 
             distance_a_b = mathtools.eular_distance(particle_pos_a, particle_pos_b)
 
@@ -486,22 +506,28 @@ class Simulation:
         '''
         Center the particles
         '''
-        self.current_particle_positions = np.array([particle.position for particle in self.system.particles])
+        self.current_snapshot = self.simulation.state.get_snapshot()
+        self.current_particle_positions = np.array([position for position in self.current_snapshot.particles.position])
         self.current_center_mass        = np.mean(self.current_particle_positions, axis=0)
 
         # Update particle positions
-        for particle in self.system.particles:
-            particle.position = np.array(particle.position) - self.current_center_mass
+        for i in range(len(self.current_snapshot.particles.position)):
+            self.current_snapshot.particles.position[i] = self.current_snapshot.particles.position[i] - self.current_center_mass
 
         # Get the maximum dimensions
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
                              np.min(self.current_particle_positions, axis=0))
 
+        self.simulation.state.set_snapshot(self.current_snapshot)
+
     def make_init_gsd(self, init_filename):
         '''
         Make init gsd file
         '''
-        dump.gsd(init_filename, period=None, overwrite=True, truncate=True, group=group.all())
+
+        with gsd.hoomd.open(name=init_filename, mode="x") as f:
+            f.append(self.snapshot)
+            f.close()
 
     def set_restart_gsd(self, gsd_file):
         '''
@@ -587,7 +613,7 @@ class Simulation:
 
         misctools.color_print('Box dimensions are: %d-%d-%d nm' % (new_Lx, new_Ly, new_Lz))
 
-    def initialize_relax_md(self, gpu_id=0, force_cpu=False, verbose_level=10, verbose_output=None):
+    def deprecated_initialize_relax_md(self, gpu_id=0, force_cpu=False, verbose_level=10, verbose_output=None):
         '''
         Initialize relaxation protocol
         '''
@@ -608,14 +634,32 @@ class Simulation:
         # Final parameter list
         sim_init = sim_mode + ' ' + sim_verbose + ' ' + sim_message + ' ' + '--gpu_error_checking'
         context.initialize(sim_init)
+    
+    def initialize_relax_md(self, gpu_id=0, force_cpu=False, verbose_level=10, verbose_output=None):
+        '''
+        Updated device initialization
+        '''
+        # CPU/GPU Mode
+        if force_cpu:
+            self.device = hoomd.device.CPU(notice_level=verbose_level, message_filename=verbose_output)
+        else:
+            self.device = hoomd.device.GPU(gpu_id=gpu_id, notice_level=4, message_filename=verbose_output)
+        
+        self.simulation = hoomd.Simulation(device=self.device)
+    
+    def initialize_integrator(self, time_step=0.001):
+        '''
+        Initialize integrator
+        '''
+        self.integrator = md.Integrator(dt=time_step)
 
-    def reinitialize_relax_md(self):
+    def deprecated_reinitialize_relax_md(self):
         '''
         Reinitialize relaxation protocol
         '''
         context.initialize()
 
-    def set_new_simulation_context(self):
+    def deprecated_set_new_simulation_context(self):
         '''
         Set new simulation context
         '''
@@ -625,11 +669,12 @@ class Simulation:
         '''
         Take system synapshot and save it to initial configuration file
         '''
+
         # Store the previous snapshot
         self.previous_snapshot = self.final_snapshot
 
         # Take the new snapshot
-        self.final_snapshot = self.system.take_snapshot()
+        self.final_snapshot = self.system.get_snapshot()
 
     def calculate_rmsd(self, tolerance=0.1):
         '''
@@ -656,13 +701,33 @@ class Simulation:
 
     def create_harmonic_bonds(self):
         '''
-        Create interbody bonds
+        Create harmonic bonds
         '''
+        self.snapshot.bonds.N = len(self.harmonic_bonds.items()) + len(self.dummy_bonds.items()) + len(self.special_harmonic_bonds.items())
 
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.harmonic_bonds.items():
+        # Harmonic bonds
+        for i, (particle_ids, bond_type) in enumerate(self.harmonic_bonds.items()):
             particle_id_1, particle_id_2 = particle_ids
-            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+
+            self.snapshot.bonds.group[i]  = [particle_id_1, particle_id_2]
+            self.snapshot.bonds.typeid[i] = self.bond_types_to_id[bond_type]
+        
+        N_counter = len(self.harmonic_bonds.items())
+        
+        # Dummy bonds
+        for i, (particle_ids, bond_type) in enumerate(self.dummy_bonds.items()):
+            particle_id_1, particle_id_2 = particle_ids
+
+            self.snapshot.bonds.group[i+N_counter]  = [particle_id_1, particle_id_2]
+            self.snapshot.bonds.typeid[i+N_counter] = self.bond_types_to_id[bond_type]
+        
+        N_counter += len(self.dummy_bonds.items())
+        #Special harmonic bonds
+        for i, (particle_ids, bond_type) in enumerate(self.special_harmonic_bonds.items()):
+            particle_id_1, particle_id_2 = particle_ids
+            
+            self.snapshot.bonds.group[i+N_counter]  = [particle_id_1, particle_id_2]
+            self.snapshot.bonds.typeid[i+N_counter] = self.bond_types_to_id[bond_type]
 
     def create_harmonic_angles(self):
         '''
@@ -703,7 +768,7 @@ class Simulation:
         self.trajectory     = gsd.hoomd.open(self.gsd_filename, 'rb')
         self.final_snapshot = self.trajectory[-1]
 
-    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
+    def deprecated_folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
         Folding protocol run upto
         '''
@@ -733,46 +798,48 @@ class Simulation:
 
     def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
-        Folding protocol run upto
+        Folding protocol run
         '''
         # 1. Use nve integrator
         if nve_steps:
             self.nve.enable()
-            self.run(nve_steps)
+            self.simulation.run(nve_steps)
             self.nve.disable()
 
         # 2. Use nvt integrator
         if nvt_steps:
             self.nvt.enable()
-            self.run(nvt_steps)
+            self.simulation.run(nvt_steps)
             self.nvt.disable()
 
         # 3. Use langevin integrator
         if langevin_steps:
 
             self.langevin.enable()
-            self.run(langevin_steps)
+            self.simulation.run(langevin_steps)
             self.langevin.disable()
 
-    def create_dummy_bonds(self):
+    def deprecated_create_dummy_bonds(self):
         '''
         Create dummy bonds
         '''
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.dummy_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+        
 
     def create_special_pair_bonds(self):
         '''
-        Create dummy bonds
+        Create special pair bonds
         '''
         # Nucleotide number offset
-        for particle_ids, bond_type in self.special_pair_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.pairs.add(bond_type, particle_id_1, particle_id_2)
 
-    def create_special_harmonic_bonds(self):
+        self.snapshot.pairs.N = len(self.special_pair_bonds.items())
+
+        for i, (particle_ids, bond_type) in enumerate(self.special_pair_bonds.items()):
+
+            particle_id_1, particle_id_2 = particle_ids
+            self.snapshot.pairs.group[i]  = [particle_id_1, particle_id_2]
+            self.snapshot.pairs.typeid[i] = self.pair_types_to_id[bond_type]
+
+    def deprecated_create_special_harmonic_bonds(self):
         '''
         Create dummy bonds
         '''
@@ -781,7 +848,7 @@ class Simulation:
             particle_id_1, particle_id_2 = particle_ids
             self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
 
-    def dump_settings(self, save_period=1e4, overwrite_movie=False):
+    def dump_settings(self, save_period=int(1e4), overwrite_movie=False):
         '''
         Dump settings
         '''
@@ -789,15 +856,20 @@ class Simulation:
         self.gsd_dump_period = save_period
 
         # Restart dump
-        self.restart_dump = dump.gsd(self.restart_filename,
-                                     period=save_period,
-                                     group=group.all(),
+        self.restart_dump = hoomd.write.GSD(filename=self.restart_filename,
+                                     trigger=hoomd.trigger.Periodic(save_period),
+                                     filter=hoomd.filter.All(),
                                      truncate=True)
+        if overwrite_movie:
+            write_mode = 'wb'
+        else:
+            write_mode = 'ab'
+
         # Movie dump
-        self.movie_dump   = dump.gsd(self.movie_filename,
-                                     period=save_period,
-                                     group=group.all(),
-                                     overwrite=overwrite_movie)
+        self.movie_dump   = hoomd.write.GSD(filename=self.movie_filename,
+                                     trigger=hoomd.trigger.Periodic(save_period),
+                                     filter=hoomd.filter.All(),
+                                     mode=write_mode)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
 
@@ -805,7 +877,7 @@ class Simulation:
 
         # Get all particles
         if self.nvt is None:
-            self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
+            self.nvt = md.integrate.nvt(group=hoomd.filter.All(), kT=kT, tau=1.0)
 
         self.nvt.disable()
 
@@ -815,7 +887,7 @@ class Simulation:
 
         # Get all the particles
         if self.langevin is None:
-            self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
+            self.langevin = md.integrate.langevin(group=hoomd.filter.All(), kT=kT, seed=rand_seed)
 
         self.langevin.disable()
 
@@ -824,7 +896,7 @@ class Simulation:
 
         # Set the integrator
         if self.nve is None:
-            self.nve = md.integrate.nve(group=group.all())
+            self.nve = md.integrate.nve(group=hoomd.filter.All())
 
 
 class RigidBodySimulation(Simulation):
@@ -844,16 +916,28 @@ class RigidBodySimulation(Simulation):
                            'rb-ss-harmonic': {'k': 100, 'r0': 50},
                            'ss-ss-harmonic': {'k': 100, 'r0': 50},
 
+                           'dummy-rb': {'k': 100, 'r0': 50},
+                           'dummy-ss': {'k': 100, 'r0': 50},
+
                            'rb-rb-pair': {'k': 100, 'r0': 50},
                            'rb-ss-pair': {'k': 100, 'r0': 50},
                            'ss-ss-pair': {'k': 100, 'r0': 50},
 
-                           'dummy-rb': {'k': 100, 'r0': 50},
-                           'dummy-ss': {'k': 100, 'r0': 50},
-
                            'lj-b-b': {'k': 1.0, 'r0': 0.0},
                            'lj-p-p': {'k': 1.0, 'r0': 1.0},
                            'lj-p-b': {'k': 1.0, 'r0': 1.0}}
+        
+        self.bond_types_to_id = {'interbody': 0,
+                                 'p-b': 1,
+                                 'rb-rb-harmonic': 2,
+                                 'rb-ss-harmonic': 3,
+                                 'ss-ss-harmonic': 4,
+                                 'dummy-rb': 5,
+                                 'dummy-ss': 6}
+        
+        self.pair_types_to_id = {'rb-rb-pair': 0,
+                                 'rb-ss-pair': 1,
+                                 'ss-ss-pair': 2}
 
         self.skip_rb_final = False
 
@@ -922,16 +1006,10 @@ class RigidBodySimulation(Simulation):
         # Simulation times
         simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
 
-        # 2. Set the minimizer
-        self.set_nve_simulation_settings(time_step=time_step)
-
-        # 3. Reset minimizer
-        self.mode_minimize_fire.reset()
-
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
+                if self.mode_minimize_fire.converged or self.rmsd <= rmsd_tol:
                     misctools.color_print('RB STEP: MINIMIZE CONVERGED')
 
                     # Reset rmsd
@@ -939,23 +1017,25 @@ class RigidBodySimulation(Simulation):
 
                     break
 
-                self.folding_protocol_run_upto(nve_steps=chunk_steps)
+                self.simulation.run(chunk_steps)
 
                 # Calculate RMSD
                 self.take_snapshot()
-                self.calculate_rmsd()
 
+                self.calculate_rmsd()
+                
                 # Print RMSD
                 if self.rmsd:
                     misctools.color_print('MINIMIZE RMSD: %.2f nm' % (self.rmsd), background_color='on_blue')
 
                 # Get energy
-                potential_energy = self.mode_minimize_fire.get_energy()
+                potential_energy = self.mode_minimize_fire.energy
                 misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
 
         except RuntimeError as err:
             # Catch error
             self.catch_sim_error(err)
+
 
     def get_particle_density(self):
         '''
@@ -963,7 +1043,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Get box volume
-        self.box_volume = self.system.box.get_volume()
+        self.box_volume = self.simulation.state.box.volume
 
         # Get particle volume
         self.particle_volume  = np.sum(4.0/3*np.pi *
@@ -985,280 +1065,6 @@ class RigidBodySimulation(Simulation):
         # Update the all simulation parameters
         self.params_to_harmonic_bonds()
 
-    def single_step_protocol(self, box_scale=2.0, buffer_distance=10.0,
-                             simulation_steps=1e5, final_steps=1e6):
-        '''
-        Simple single body protocol
-        '''
-
-        misctools.color_print('RB SINGLE-BODY PROTOCOL')
-
-        self.set_harmonic_bonds(soft_spring_constant=100.0)
-        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
-
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0, r0_constant=0)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0, r0_constant=0)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0, r0_constant=0)
-
-        # Center particles
-        self.center_particles()
-
-        # Change box dimensions
-        self.determine_dimensions()
-
-        # Get max dimension
-        max_dimension = self.get_max_dimension()
-
-        self.set_cube_box(box_scale*max_dimension+buffer_distance)
-
-        # Set error handling for CUDA memory and particle escaping box
-        try:
-            # 1. Set gaussian potentials
-            misctools.color_print('RB GAUSS POTENTIALS ON')
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (0.1))
-            self.set_gauss_potentials(sigma=1, epsilon=0.1)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
-            self.update_gauss_potentials(sigma=1, epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
-            self.update_gauss_potentials(sigma=1, epsilon=10.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
-            self.update_gauss_potentials(sigma=1, epsilon=100.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
-
-            self.disable_gauss_potentials()
-
-            # RB final steps
-            if self.skip_rb_final is False:
-
-                # 2. Turn lj potentials on
-                misctools.color_print('RB LJ POTENTIALS ON')
-
-                self.set_lj_potentials()
-
-                misctools.color_print('LJ EPSILON: %.1f' % (1.0))
-                self.update_lj_potentials(epsilon=1.0)
-                self.minimize(time_step=0.0001, nve_steps=simulation_steps)
-
-                misctools.color_print('ALL POTENTIALS ON')
-                # 3. Update potential parameters from dictionary
-                self.params_to_lj_potentials()
-                self.params_to_harmonic_bonds()
-
-                self.minimize(time_step=0.0001, nve_steps=simulation_steps)
-
-                # Finally go for a longer run
-                misctools.color_print('RB FINAL LONG STEP')
-
-                # 5. Do a final run
-                self.set_langevin_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(langevin_steps=final_steps)
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-        finally:
-            misctools.color_print('Completed RB simulation. Moving to CG3B simulation')
-
-    def multi_body_protocol(self, box_scale=2.0, buffer_distance=10.0,
-                            num_steps=10, bond_tolerance=10.0,
-                            simulation_steps=1e5, final_steps=1e6):
-        '''
-        Folding inside sphere protocol
-        '''
-
-        misctools.color_print('RB MULTI-BODY PROTOCOL')
-
-        # Create wall group
-        self.create_wall_group()
-
-        # Get sphere parameters
-        sphere_maximum_radius = self.get_sphere_maximum_radius()
-        sphere_nn_distance    = self.get_sphere_nn_distance()
-
-        # Add sphere wall
-        self.add_sphere_wall(radius=1.1*sphere_maximum_radius)
-        self.set_wall_potential(epsilon=1.0, sigma=3.0)
-
-        # Step1. Start the RB simulation : Expand the system
-        misctools.color_print('STEP 1: RB QUICK EXPANSION')
-        self.set_harmonic_bonds(soft_spring_constant=1.0)
-
-        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=0.0, r0_constant=0)
-
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100.0, r0_constant=sphere_nn_distance)
-
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(nvt_steps=1e5)
-
-        # Step2. Turn off special harmonic bonds and switch to special pair bonds
-        misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
-        self.update_harmonic_bonds(soft_spring_constant=100.0)
-
-        self.set_special_harmonic_bonds(bond_name='rb-rb-harmonic', spring_constant=0.0, r0_constant=0)
-        self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=0.0, r0_constant=0)
-        self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=0.0, r0_constant=0)
-
-        self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=sphere_maximum_radius)
-        self.set_dummy_bonds(bond_name='dummy-ss', spring_constant=100.0, r0_constant=sphere_maximum_radius)
-
-        self.set_special_pair_bonds(sigma=0, epsilon=0)
-        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
-
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(nvt_steps=1e5)
-
-        # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
-        misctools.color_print('STEP 3: MAKE SPHERE RIGID')
-        self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=1.5*sphere_nn_distance, epsilon=100)
-
-        self.set_nvt_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(nvt_steps=1e5)
-
-        self.set_langevin_simulation_settings(time_step=0.0001)
-        self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-        # Set the radius and nn-distance lists for iterative protocol
-        self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
-        self.optim_nn_distance_list = np.linspace(sphere_nn_distance, 0, num_steps+2)
-
-        misctools.color_print('RB COMPACTION STARTS')
-        # Step3. Iterative folding
-        for i in range(num_steps):
-
-            # Read distances and get the minimum interbody distance
-            self.read_distances()
-            self.get_min_max_interbody_distances()
-
-            misctools.color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
-
-            # If minimum interbody distance is smaller than the cutoff value, quit
-            if self.min_interbody_distance < bond_tolerance:
-                break
-
-            # Get new radius and nn-distance
-            optim_radius = self.optim_radius_list[i+1]
-            optim_nn_distance = self.optim_nn_distance_list[i+1]
-
-            # Bring rigid bodies closer and set smaller boxsize
-            self.update_harmonic_bonds(soft_spring_constant=100.0)
-            self.set_dummy_bonds(spring_constant=100.0, r0_constant=optim_radius)
-            self.update_special_pair_bonds(sigma=optim_nn_distance, epsilon=100.0)
-
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-            # Update the sphere wall
-            self.set_sphere_wall(radius=1.1*optim_radius)
-
-        # Delete sphere wall
-        self.delete_sphere_wall()
-
-        # Turn off special bonds
-        self.disable_special_pair_bonds()
-
-        # Turn off dummy bonds
-        self.set_dummy_bonds(spring_constant=0.0)
-
-        # Center particles
-        self.center_particles()
-
-        # Change box dimensions
-        self.determine_dimensions()
-
-        # Get max dimension
-        max_dimension = self.get_max_dimension()
-
-        self.set_cube_box(box_scale*max_dimension+buffer_distance)
-
-        # Add cube wall
-        self.add_cube_wall(box_scale*max_dimension)
-
-        # Update harmonic spring potentials
-        self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
-
-        # Set error handling for CUDA memory and particle escaping box
-        try:
-            # 1. Set gaussian potentials
-            misctools.color_print('RB GAUSS POTENTIALS ON')
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
-            self.set_gauss_potentials(sigma=1, epsilon=1.0)
-
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
-            self.update_gauss_potentials(sigma=1, epsilon=10.0)
-
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-            misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
-            self.update_gauss_potentials(sigma=1, epsilon=100.0)
-
-            self.set_nvt_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(nvt_steps=1e5)
-
-            self.set_langevin_simulation_settings(time_step=0.0001)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-            self.disable_gauss_potentials()
-
-            # RB final steps
-            if self.skip_rb_final is False:
-                # 2. Turn lj potentials on
-                misctools.color_print('RB LJ POTENTIALS ON')
-                self.set_lj_potentials()
-
-                misctools.color_print('LJ EPSILON: %.1f' % (1.0))
-                self.update_lj_potentials(epsilon=1.00)
-
-                self.set_nvt_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(nvt_steps=1e5)
-
-                self.set_langevin_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-                # 4. Update potential parameters from dictionary
-                self.params_to_lj_potentials()
-                self.params_to_harmonic_bonds()
-
-                self.set_nvt_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(nvt_steps=1e5)
-
-                self.set_langevin_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps)
-
-                # Finally go for a longer run
-                misctools.color_print('RB FINAL LONG STEP')
-                self.set_langevin_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(langevin_steps=final_steps)
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-        finally:
-            misctools.color_print('Completed RB simulation. Moving to CG3B simulation')
 
     def minimize_protocol(self, box_scale=2.0, buffer_distance=10.0,
                           num_steps=10, bond_tolerance=3.0,
@@ -1296,8 +1102,15 @@ class RigidBodySimulation(Simulation):
         self.set_special_harmonic_bonds(bond_name='rb-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
         self.set_special_harmonic_bonds(bond_name='ss-ss-harmonic', spring_constant=100, r0_constant=sphere_nn_distance)
 
-        # Then perform minimize
+        # 2. Set the minimizer
+        self.set_nve_simulation_settings(time_step=0.0001)
+
+        self.mode_minimize_fire.forces = [self.harmonic_bond, self.special_lj, self.wall_force_gauss]
+
         self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+        # 3. Reset minimizer
+        self.mode_minimize_fire.reset()
 
         # Step2. Turn off special harmonic bonds and switch to special pair bonds
         misctools.color_print('STEP 2: RB EXPAND TO SPHERE')
@@ -1312,7 +1125,11 @@ class RigidBodySimulation(Simulation):
 
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=sphere_nn_distance, epsilon=0.1)
 
+        self.mode_minimize_fire.forces = [self.harmonic_bond, self.special_lj, self.wall_force_gauss]
         self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+        
+        # 3. Reset minimizer
+        self.mode_minimize_fire.reset()
 
         # Step3. Continue expansion making the special lj bonds as stiff as the dummy bonds
         misctools.color_print('STEP 3: MAKE SPHERE RIGID')
@@ -1320,7 +1137,10 @@ class RigidBodySimulation(Simulation):
         self.update_special_pair_bonds(pair_name='rb-ss-pair', sigma=0, epsilon=0)
         self.update_special_pair_bonds(pair_name='rb-ss-pair', sigma=0, epsilon=0)
 
+        self.mode_minimize_fire.forces = [self.harmonic_bond, self.special_lj, self.wall_force_gauss]
         self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+
+        self.mode_minimize_fire.reset()
 
         # Set the radius and nn-distance lists for iterative protocol
         self.optim_radius_list      = np.linspace(sphere_maximum_radius, 0, num_steps+2)
@@ -1347,11 +1167,13 @@ class RigidBodySimulation(Simulation):
             self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=100.0, r0_constant=optim_radius)
             self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=optim_nn_distance, epsilon=100.0)
 
+            self.mode_minimize_fire.forces = [self.harmonic_bond, self.special_lj, self.wall_force_gauss]
             self.minimize(time_step=0.0001, nve_steps=simulation_steps)
+            self.mode_minimize_fire.reset()
 
             # Update the sphere wall
             self.set_sphere_wall(radius=1.2*optim_radius)
-
+        
         # Delete sphere wall
         self.delete_sphere_wall()
 
@@ -1359,7 +1181,7 @@ class RigidBodySimulation(Simulation):
         self.update_special_pair_bonds(pair_name='rb-rb-pair', sigma=0.0, epsilon=0.0)
 
         # Turn off special bonds
-        self.disable_special_pair_bonds()
+        self.mode_minimize_fire.forces = [self.harmonic_bond, self.wall_force_gauss]
 
         # Turn off dummy bonds
         self.set_dummy_bonds(bond_name='dummy-rb', spring_constant=0.0, r0_constant=0)
@@ -1374,33 +1196,44 @@ class RigidBodySimulation(Simulation):
         # Get max dimension
         max_dimension = self.get_max_dimension()
 
-        self.set_cube_box(box_scale*max_dimension+buffer_distance)
+        self.set_cube_box(1.5*max_dimension+buffer_distance)
 
         # Add cube wall
-        self.add_cube_wall(box_scale*max_dimension)
+        self.add_cube_wall(1.5*max_dimension)
+
+        # Assign the walls to the wall force
+        self.wall_force_gauss.walls = self.walls
 
         # Update harmonic spring potentials
         self.update_harmonic_bonds(rigid_spring_constant=1000.0, soft_spring_constant=100.0)
-
+        
         # Set error handling for CUDA memory and particle escaping box
         try:
             # 1. Set gaussian potentials
+            
             misctools.color_print('RB GAUSS POTENTIALS ON')
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (1.0))
             self.set_gauss_potentials(sigma=10, epsilon=1.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.mode_minimize_fire.forces = [self.harmonic_bond, self.gauss_potential]
+            self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+            self.mode_minimize_fire.reset()
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (10.0))
             self.update_gauss_potentials(sigma=10, epsilon=10.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.mode_minimize_fire.forces = [self.harmonic_bond, self.gauss_potential]
+            self.minimize(time_step=0.001, nve_steps=simulation_steps)
+
+            self.mode_minimize_fire.reset()
 
             misctools.color_print('GAUSS EPSILON: %.1f' % (100.0))
             self.update_gauss_potentials(sigma=10, epsilon=100.0)
-            self.minimize(time_step=0.0001, nve_steps=0.25*simulation_steps)
+            self.mode_minimize_fire.forces = [self.harmonic_bond, self.gauss_potential]
+            self.minimize(time_step=0.001, nve_steps=simulation_steps)
 
-            self.disable_gauss_potentials()
-
+            self.mode_minimize_fire.reset()
+            
             # RB final steps
             if self.skip_rb_final is False:
                 # 2. Turn lj potentials on
@@ -1410,21 +1243,25 @@ class RigidBodySimulation(Simulation):
 
                 misctools.color_print('LJ EPSILON: %.1f' % (1.0))
                 self.update_lj_potentials(epsilon=1.0)
+                self.mode_minimize_fire.forces = [self.harmonic_bond, self.lj_potential]
                 self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
+                self.mode_minimize_fire.reset()
 
                 misctools.color_print('ALL POTENTIALS ON')
                 # 3. Update potential parameters from dictionary
                 self.params_to_lj_potentials()
                 self.params_to_harmonic_bonds()
 
+                self.mode_minimize_fire.forces = [self.harmonic_bond, self.lj_potential]
                 self.minimize(time_step=0.0001, nve_steps=simulation_steps, rmsd_tol=0.1)
+                self.mode_minimize_fire.reset()
 
                 # Finally go for a longer run
                 misctools.color_print('RB FINAL LONG STEP')
-
+            
                 # 5. Do a final run
-                self.set_langevin_simulation_settings(time_step=0.0001)
-                self.folding_protocol_run_upto(langevin_steps=final_steps)
+                #self.set_langevin_simulation_settings(time_step=0.0001)
+                #self.simulation.run(final_steps) 
 
         except RuntimeError as err:
             # Catch error
@@ -1470,7 +1307,7 @@ class RigidBodySimulation(Simulation):
         '''
         Get min and max interbody distances
         '''
-        distance_list = [self.bond_distances['interbody'][key] for key in self.bond_distances['interbody']]
+        distance_list = [self.bond_distances[self.bond_types_to_id['interbody']][key] for key in self.bond_distances[self.bond_types_to_id['interbody']]]
         self.min_interbody_distance = min(distance_list)
         self.max_interbody_distance = max(distance_list)
 
@@ -1480,7 +1317,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Init system from gsd
-        self.system = init.read_gsd(filename=init_file, restart=restart_file)
+        self.system = self.simulation.create_state_from_gsd(filename=init_file, restart=restart_file)
 
         # Update particle positions
         self.origami.update_from_RB_simulation(restart_file)
@@ -1498,17 +1335,18 @@ class RigidBodySimulation(Simulation):
         self.expansion_factor = expansion_factor
 
         # Make a snapshat from rigid body particle centers
-        self.snapshot = data.make_snapshot(N=self.num_particles,
-                                           box=data.boxdim(Lx=math.ceil(self.expansion_factor*self.Lx),
-                                                           Ly=math.ceil(self.expansion_factor*self.Ly),
-                                                           Lz=math.ceil(self.expansion_factor*self.Lz)),
-                                           particle_types=self.particle_types,
-                                           bond_types=['interbody', 'dummy-rb', 'dummy-ss', 'p-b',
-                                                       'rb-rb-harmonic', 'rb-ss-harmonic', 'ss-ss-harmonic'],
-                                           pair_types=['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair'],
-                                           angle_types=[],
-                                           dihedral_types=[]
-                                           )
+ 
+        self.snapshot = hoomd.Snapshot()
+        self.snapshot.particles.N = self.num_particles
+        self.snapshot.particles.types = self.particle_types
+        self.snapshot.configuration.box = [self.expansion_factor*self.Lx, self.expansion_factor*self.Ly, self.expansion_factor*self.Lz, 0, 0, 0]
+        self.snapshot.bonds.types = ['interbody', 'p-b', 
+                                     'rb-rb-harmonic', 'rb-ss-harmonic', 'ss-ss-harmonic',
+                                     'dummy-rb', 'dummy-ss']
+
+        self.snapshot.pairs.types = ['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair']
+        self.snapshot.angles.types = []
+        self.snapshot.dihedrals.types = []
 
     def initialize_particles(self):
         '''
@@ -1527,8 +1365,16 @@ class RigidBodySimulation(Simulation):
         # Assign charges
         self.snapshot.particles.charge[:]     = self.particle_charges
 
+
+    def initialize_system(self):
+        '''
+        Initialize system
+        '''
         # Read the snapshot
-        self.system = init.read_snapshot(self.snapshot)
+        self.simulation.state.set_snapshot(self.snapshot)
+
+        # Get current state
+        self.system = self.simulation.state
 
     def assign_soft_bodies(self):
         '''
@@ -1539,7 +1385,7 @@ class RigidBodySimulation(Simulation):
     def create_rigid_bodies(self):
 
         # Create rigid particles
-        self.rigid = md.constrain.rigid()
+        self.rigid = md.constrain.Rigid()
 
         for rigid_body in self.rigid_bodies:
 
@@ -1550,13 +1396,25 @@ class RigidBodySimulation(Simulation):
             particle_positions = [particle_position-rigid_body.center_mass
                                   for particle_position in rigid_body.sim_particle_positions]
 
+
             # Set rigid body parameters
-            self.rigid.set_param(rigid_body_type,
-                                 types=rigid_body.sim_particle_types,
-                                 positions=particle_positions)
+            self.rigid.body[rigid_body_type] = {
+                "constituent_types": rigid_body.sim_particle_types,
+                "positions": particle_positions,
+                "orientations": rigid_body.sim_particle_orientations
+            }
+
+        # Read the snapshot
+        self.simulation.create_state_from_snapshot(self.snapshot)
+
+        # Get current state
+        self.system = self.simulation.state
 
         # Create rigid bodies
-        self.rigid.create_bodies()
+        self.rigid.create_bodies(self.system)
+        
+        # Update snapshot
+        self.snapshot = self.system.get_snapshot()
 
     def set_dummy_bonds(self, bond_name='dummy-rb', spring_constant=100, r0_constant=50):
         '''
@@ -1564,15 +1422,13 @@ class RigidBodySimulation(Simulation):
         '''
         self.dummy_spring_constant = spring_constant
         self.dummy_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.params[bond_name] = dict(k=spring_constant, r0=r0_constant)
 
     def set_special_harmonic_bonds(self, bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=50):
         '''
         Set dummy harmonic bonds
         '''
-        self.special_spring_constant = spring_constant
-        self.special_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.params[bond_name] = dict(k=spring_constant, r0=r0_constant)
 
     def set_special_pair_bonds(self, epsilon=1.0, sigma=50.0):
         '''
@@ -1580,10 +1436,14 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_lj_sigma   = sigma
         self.special_lj_epsilon = epsilon
-        self.special_lj         = md.special_pair.lj(name="special_lj")
-        self.special_lj.pair_coeff.set('rb-rb-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
-        self.special_lj.pair_coeff.set('rb-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
-        self.special_lj.pair_coeff.set('ss-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj         = md.special_pair.LJ()
+        self.special_lj.params['rb-rb-pair'] = dict(sigma=sigma, epsilon=epsilon)
+        self.special_lj.params['rb-ss-pair'] = dict(sigma=sigma, epsilon=epsilon)
+        self.special_lj.params['ss-ss-pair'] = dict(sigma=sigma, epsilon=epsilon)
+
+        self.special_lj.r_cut['rb-rb-pair'] = sigma
+        self.special_lj.r_cut['rb-ss-pair'] = sigma
+        self.special_lj.r_cut['ss-ss-pair'] = sigma
 
     def update_special_pair_bonds(self, pair_name='rb-rb-pair', epsilon=1.0, sigma=50.0):
         '''
@@ -1591,47 +1451,42 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_lj_sigma   = sigma
         self.special_lj_epsilon = epsilon
-        self.special_lj.pair_coeff.set(pair_name, alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj.params[pair_name]['sigma'] = sigma
+        self.special_lj.params[pair_name]['epsilon'] = epsilon
+        self.special_lj.r_cut[pair_name] = sigma
 
-    def disable_special_pair_bonds(self):
-        '''
-        Disable special bonds
-        '''
-        self.special_lj.disable()
-
+    
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond                 = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.harmonic_bond                 = md.bond.Harmonic()
+        self.harmonic_bond.params['interbody'] = dict(k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.params['p-b']       = dict(k=rigid_spring_constant, r0=1.0)
 
     def params_to_harmonic_bonds(self):
         '''
         Update harmonic bond parameters from the sim params dictionary
         '''
-        self.harmonic_bond.bond_coeff.set('interbody', k=self.sim_params['interbody']['k'],
-                                          r0=self.sim_params['interbody']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
-                                          r0=self.sim_params['p-b']['r0'])
+        self.harmonic_bond.params['interbody'] = dict(k=self.sim_params['interbody']['k'], r0=self.sim_params['interbody']['r0'])
+        self.harmonic_bond.params['p-b']       = dict(k=self.sim_params['p-b']['k'], r0=self.sim_params['p-b']['r0'])
 
     def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
         '''
         Update single harmonic bond
         '''
         if spring_constant is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+            self.harmonic_bond.params[bond_name]['k'] = spring_constant
 
         if spring_distance is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
+            self.harmonic_bond.params[bond_name]['r0'] = spring_distance
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Update harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.harmonic_bond.params['interbody']['k'] = soft_spring_constant
+        self.harmonic_bond.params['p-b']['k']       = rigid_spring_constant
 
     def set_lj_potentials(self, sigma=1.0, epsilon=1.0):
         '''
@@ -1645,9 +1500,9 @@ class RigidBodySimulation(Simulation):
 
         # Set neighbor list
         if particle_density > self.density_cutoff:
-            self.nl_lj = md.nlist.stencil()
+            self.nl_lj = md.nlist.Stencil(buffer=0.0, exclusions=["body"])
         else:
-            self.nl_lj = md.nlist.tree()
+            self.nl_lj = md.nlist.Tree(buffer=0.0, exclusions=["body"])
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -1662,31 +1517,30 @@ class RigidBodySimulation(Simulation):
         max_sigma = max(self.lj_sigma.values())
 
         # Prepare LJ potential
-        self.lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
-        self.lj_potential.set_params(mode='shift')
+        self.lj_potential = md.pair.LJ(default_r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj, mode='shift')
+
+        combinations = list(itertools.product(self.particle_types, self.particle_types))
+        
+        for combination in combinations:
+            self.lj_potential.params[combination] = dict(epsilon=0, sigma=max_sigma)
+            self.lj_potential.r_cut[combination] = 0
 
         # Make other interactions off
-        self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'])
+        self.lj_potential.r_cut[('phosphate', 'phosphate')] = self.lj_sigma['p-p']*2.0**(1.0/6)
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'])
+        self.lj_potential.r_cut[('base', 'phosphate')] = self.lj_sigma['p-b']*2.0**(1.0/6)
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
-                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
-
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
-                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
 
     def update_lj_potentials(self, sigma=1.0, epsilon=1.0):
         '''
         Update LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
-
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'])
+        self.lj_potential.r_cut[('phosphate', 'phosphate')] = self.lj_sigma['p-p']*2.0**(1.0/6)
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'])
+        self.lj_potential.r_cut[('base', 'phosphate')] = self.lj_sigma['p-b']*2.0**(1.0/6)
 
     def params_to_lj_potentials(self):
         '''
@@ -1702,13 +1556,10 @@ class RigidBodySimulation(Simulation):
                            'b-b': self.sim_params['lj-b-b']['k'],
                            'p-b': self.sim_params['lj-p-b']['k']}
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
-                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
-
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
-                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'])
+        self.lj_potential.r_cut[('phosphate', 'phosphate')] = self.lj_sigma['p-p']*2.0**(1.0/6)
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'])
+        self.lj_potential.r_cut[('base', 'phosphate')] = self.lj_sigma['p-b']*2.0**(1.0/6)
 
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
@@ -1719,29 +1570,38 @@ class RigidBodySimulation(Simulation):
 
         # Set neighbor list
         if particle_density > self.density_cutoff:
-            self.nl_gauss = md.nlist.stencil()
+            self.nl_gauss = md.nlist.Stencil(buffer=0.0, exclusions=["body"])
         else:
-            self.nl_gauss = md.nlist.tree()
+            self.nl_gauss = md.nlist.Tree(buffer=0.0, exclusions=["body"])
+        
 
         # Save sigma value
         self.gauss_sigma   = sigma
         self.gauss_epsilon = epsilon
 
         # Prepare LJ potential
-        self.gauss_potential = md.pair.gauss(r_cut=3.0*sigma, nlist=self.nl_gauss)
-        self.gauss_potential.set_params(mode='xplor')
+        self.gauss_potential = md.pair.Gaussian(default_r_cut=0, nlist=self.nl_gauss)
 
         # Make other interactions off
-        self.gauss_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
-        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
-        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        combinations = list(itertools.product(self.particle_types, self.particle_types))
+        
+        for combination in combinations:
+            self.gauss_potential.params[combination] = dict(epsilon=0, sigma=sigma)
+            self.gauss_potential.r_cut[combination] = 0
+        
+        self.gauss_potential.params[('phosphate', 'phosphate')] = dict(epsilon=epsilon, sigma=sigma)
+        self.gauss_potential.r_cut[('phosphate', 'phosphate')] = 3.0*sigma
+        self.gauss_potential.params[('phosphate', 'base')] = dict(epsilon=epsilon, sigma=sigma)
+        self.gauss_potential.r_cut[('phosphate', 'base')] = 3.0*sigma
 
     def update_gauss_potentials(self, sigma=3.0, epsilon=1000.0):
         '''
         Update gauss potentials
         '''
-        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
-        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        self.gauss_potential.params[('phosphate', 'phosphate')] = dict(epsilon=epsilon, sigma=sigma)
+        self.gauss_potential.r_cut[('phosphate', 'phosphate')] = 3.0*sigma
+        self.gauss_potential.params[('phosphate', 'base')] = dict(epsilon=epsilon, sigma=sigma)
+        self.gauss_potential.r_cut[('phosphate', 'base')] = 3.0*sigma
 
     def disable_gauss_potentials(self):
         '''
@@ -1760,15 +1620,15 @@ class RigidBodySimulation(Simulation):
         self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
 
         # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
+        self.dummy_particle = hoomd.filter.Type(['dummy'])
 
         # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
+        self.rigid          = hoomd.filter.Rigid(flags=("center",))
 
         # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
+        self.non_rigid      = hoomd.filter.SetDifference(hoomd.filter.Rigid(flags=('free',)), self.dummy_particle)
 
-        self.combined_group = group.union('combined_nvt', self.rigid, self.non_rigid)
+        self.combined_group = hoomd.filter.Union(self.rigid, self.non_rigid)
 
         if self.nvt is None:
             self.nvt = md.integrate.nvt(group=self.combined_group, kT=kT, tau=1.0)
@@ -1777,1049 +1637,45 @@ class RigidBodySimulation(Simulation):
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_minimize_fire = hoomd.md.Integrator(dt=time_step, integrate_rotational_dof=True, rigid=self.rigid)
 
         # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
+        self.dummy_particle = hoomd.filter.Type(['dummy'])
 
         # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
+        self.rigid_filter   = hoomd.filter.Rigid(flags=("center",))
 
         # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
+        self.non_rigid      = hoomd.filter.SetDifference(hoomd.filter.Rigid(flags=('free',)), self.dummy_particle)
 
-        self.combined_group = group.union('combined_langevin', self.rigid, self.non_rigid)
+        self.combined_group = hoomd.filter.Union(self.rigid_filter, self.non_rigid)
 
-        if self.langevin is None:
-            self.langevin = md.integrate.langevin(group=self.combined_group, kT=kT, seed=rand_seed)
+        self.mode_minimize_fire.methods = [hoomd.md.methods.Langevin(filter=self.combined_group, kT=kT, seed=rand_seed)]
 
-        self.langevin.disable()
+        #self.simulation.operations.integrator = self.mode_standard
 
-    def set_nve_simulation_settings(self, time_step=0.0001):
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
+    def set_nve_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
+        self.mode_minimize_fire = md.minimize.FIRE(dt=time_step, force_tol=1e-2, angmom_tol=1e-2, energy_tol=1e-7,
+                                                    forces=[self.harmonic_bond, self.special_lj, self.wall_force_gauss],
+                                                    rigid=self.rigid,
+                                                    integrate_rotational_dof=True)
+  
         # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
+        self.dummy_particle = hoomd.filter.Type(["dummy"])
 
         # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
+        self.rigid_filter   = hoomd.filter.Rigid(flags=("center","free"))
 
         # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
+        self.combined_group = hoomd.filter.SetDifference(self.rigid_filter, self.dummy_particle)
 
-        self.combined_group = group.union('combined_nve', self.rigid, self.non_rigid)
+        self.mode_minimize_fire.methods = [md.methods.ConstantVolume(filter=self.combined_group)]
 
-        # Set the integrator
-        if self.nve is None:
-            self.nve = md.integrate.nve(group=self.combined_group)
+        self.simulation.operations.integrator = self.mode_minimize_fire
 
-        self.nve.disable()
+        gsd_writer = hoomd.write.GSD(
+            filename="molecular_trajectory.gsd", trigger=hoomd.trigger.Periodic(100), mode="wb"
+        )
+        self.simulation.operations.writers.append(gsd_writer)
 
-
-class CG3BodySimulation(Simulation):
-    '''
-    Phosphate - Base - Phosphate CG simulation class
-    '''
-    def __init__(self):
-        # Initialize the parent simulation class
-        super().__init__()
-
-        # Keep the default simulation parameters
-        self.sim_params = {'p-p-rigid': {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-p-cross': {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-p-soft':  {'k': 1000, 'r0': 0.676},     # Original k:1000
-                           'p-b': {'k': 1000,       'r0': 1.000},     # Original k:1000
-                           'b-b': {'k': 1000,       'r0': 0.332},     # Original k:1000
-
-                           'axis-angle':  {'k': 500,  'r0': np.pi},           # Original k: 500   r0: np.pi
-                           'p-b-p-angle': {'k': 1000, 'r0': 120*np.pi/180},   # Original k: 1000  r0: 120*np.pi/180
-                           'b-b-p-angle': {'k': 1000, 'r0': 0.5*np.pi},       # Original k: 1000  r0: 0.5*np.pi
-
-                           'backbone-dihedral': {'k': 1E4, 'r0': 720.0/21*np.pi/180},   # * k:220 (axis-angle:1000)-harm (Default r0:34.3)
-                                                                                        #   k:300 (axis-angle:1000)-harm
-                                                                                        #   k:500 (axis-angle:1000)-harm
-                                                                                        # * k:1E6 (axis-angle:500)-gauss75
-                                                                                        # * k:1E6 (axis-angle:500)-cosine1
-                                                                                        # * k:1E4 (axis-angle:500)-cosine1
-
-                           'lj-p-p-intrin': {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-p-p-inter':  {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-p-b':        {'k': 1.0, 'r0': 0.676},  # Original k:1 r0:0.68
-                           'lj-b-b':        {'k': 1.0, 'r0': 0.000},
-
-                           'b-b-cross':         {'k': 2000, 'r0': 2.000},                 # Original k: 2000  r0: 2.120
-                           'b-b-cross-angle':   {'k': 2000, 'r0': 0.5*np.pi},             # Original k: 2000  r0: 0.5*np.pi
-                           'p-p-cross-angle':   {'k': 1E4,  'r0': 720.0/21*np.pi/180},    # Original k: 1E4   r0: 0.0*np.pi/180
-                           'b-b-cross-dihedral':{'k': 1E7,  'r0': 0.0*np.pi/180},         # Original k: 1E7   r0: 0.0*np.pi/180 
-
-                           'lj-h-h':          {'k': 1.0, 'r0': 0.000},          # Original k:1 r0:3.00
-
-                           'el-p-p':        {'k': 1.0, 'r0': 1.000}}  # Original k:1 r0:1.00
-
-        # Integrator parameters
-        self.nve = {True: None, False: None}
-        self.nvt = {True: None, False: None}
-        self.langevin = {True: None, False: None}
-
-        self.mode_minimize_fire = None
-
-        # Steps per unit of execution
-        self.unit_steps = 1e3
-
-        # Dihedral function
-        self.dihedral_func = mathtools.cosine_dihedral
-
-        # Pdb filenames
-        self.cg3b_pdb_filename = None
-        self.full_pdb_filename = None
-
-    def update_export_PDB(self):
-        '''
-        Update origami particle positions and export PDB
-        '''
-        self.origami.update_from_CG3B_simulation(self.movie_filename)
-        self.origami.update_CG3B_PDB_particles()
-        self.origami.export_CG3B_PDB(self.cg3b_pdb_filename)
-
-        # Full atom export option
-        if self.full_pdb_filename is not None:
-            self.origami.update_FULL_PDB_particles()
-            self.origami.export_FULL_PDB(self.full_pdb_filename)
-
-    def minimize(self, time_step=0.001, nve_steps=1e6,
-                 box_scale=2.0, buffer_distance=10.0,
-                 include_crossover=True, pdb_save_steps=1e5,
-                 rmsd_tol=0.1):
-        '''
-        Minimization routine
-        '''
-        # Simulation times
-        simulation_times = self.partition_simulation_times(int(nve_steps), self.unit_steps)
-
-        # Set the minimizer
-        self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
-
-        # Reset the fire minimizer
-        self.mode_minimize_fire.reset()
-
-        # Store the energies
-        self.minimize_energies = []
-        self.minimize_numsteps = []
-
-        # PDB step counter
-        final_pdb_save_step = 0
-
-        # Total step counter
-        total_steps = 0
-        try:
-            for chunk_steps in simulation_times:
-                # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
-                    misctools.color_print('CG3B STEP: MINIMIZE CONVERGED')
-
-                    # Reset rmsd
-                    self.rmsd = mathtools.INFINITY
-                    break
-
-                self.folding_protocol_run_upto(nve_steps=chunk_steps, include_crossover=include_crossover)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # Calculate RMSD
-                self.take_snapshot()
-                self.calculate_rmsd()
-
-                # Print RMSD
-                if self.rmsd:
-                    misctools.color_print('MINIMIZE RMSD: %.2f nm' % (self.rmsd), background_color='on_blue')
-
-                # Update total steps
-                total_steps += chunk_steps
-
-                # Get energy
-                potential_energy = self.mode_minimize_fire.get_energy()
-                misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
-
-                # Get dihedral energy
-                misctools.color_print('DIHEDRAL ENERGY: %e' % (self.get_dihedral_energy()), background_color='on_blue')
-
-                # Get LJ Energy
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-
-                # Append number of energy and number of steps to the list
-                self.minimize_energies.append(potential_energy)
-                self.minimize_numsteps.append(chunk_steps)
-
-                # Update and export PDB
-                if total_steps >= final_pdb_save_step+pdb_save_steps:
-                    self.update_export_PDB()
-
-                    # Update final PDB save step
-                    final_pdb_save_step = total_steps
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def make_init_vmd(self, init_vmd_file, imd_port):
-        '''
-        Write vmd initialization Tcl script
-        '''
-        # Store init vmd file
-        self.init_vmd_file = init_vmd_file
-
-        # Open file and write vmd commands
-        f = open(init_vmd_file, 'w')
-
-        # VMD Tcl lines
-        vmd_commands = ['imd connect localhost %d' % (imd_port),
-                        'display resize 800 600',
-                        'color Display Background white',
-                        'mol delrep 0 top',
-                        'mol representation Bonds 0.1 12',
-                        'mol color ColorID 0',
-                        'mol selection all',
-                        'mol material Opaque',
-                        'mol addrep top',
-                        'mol representation VDW 1.4 12',
-                        'mol color ColorID 7',
-                        'mol selection {name "phosphate.*"}',
-                        'mol material Opaque',
-                        'mol addrep top',
-                        'mol representation VDW 1.4 12',
-                        'mol color ColorID 9',
-                        'mol selection {name "base.*"}',
-                        'mol material Opaque',
-                        'mol addrep top',
-                        'mol representation VDW 1.4 12',
-                        'mol color ColorID 1',
-                        'mol selection {name "phosphate.-1.-1"}',
-                        'mol material Opaque',
-                        'mol addrep top'
-                        ]
-
-        # Write vmd commands
-        for command in vmd_commands:
-            f.write(command+"\n")
-
-        # Close the file
-        f.close()
-
-    def catch_sim_error(self, err):
-        '''
-        Catch the simulation error and guide user appropriately
-        '''
-        message = err.args[0]
-        if message == 'Error computing cell list':
-            misctools.color_print('CG LJ box size is too small. Increase CGlj box size (e.g. -cgljs 2.0)')
-        elif message == 'CUDA Error':
-            misctools.color_print('CG LJ box size is too big. Decrease CG lj box size (e.g. -cgljs 1.1)')
-        elif message == 'scan failed to get memory buffer':
-            misctools.color_print('Hoomd is built against CUDA version 9.x.' +
-                                  ' In order not to see this error, compile hoomd againds CUDA version 8.0')
-
-    def update_sim_parameters(self, parameters):
-        '''
-        Update sim parameters from parameters dictionary
-        '''
-
-        # Read the parameters into dictionary
-        self.read_sim_parameters(parameters)
-
-        # Update the all simulation parameters
-        self.params_to_harmonic_bonds()
-        self.params_to_harmonic_angles()
-        self.params_to_harmonic_dihedrals()
-
-    def init_from_gsd(self, init_file, restart_file):
-        '''
-        Init from gsd file
-        '''
-
-        # Init system from gsd
-        self.system = init.read_gsd(filename=init_file, restart=restart_file)
-
-        # Update particle positions
-        self.origami.update_from_CG3B_simulation(restart_file)
-
-        # Reinitialize rigid body centers and particle positions
-        self.origami.prepare_CG3B_particles()
-
-    def make_snapshot(self, expansion_factor=1.0):
-        '''
-        Initialize particle positions, moment of inertia and velocities
-        '''
-        # Assign expansion factor along z-axis
-        self.expansion_factor = expansion_factor
-
-        # Make a snapshat from rigid body particle centers
-        self.snapshot = data.make_snapshot(N=self.num_particles,
-                                           box=data.boxdim(Lx=math.ceil(self.expansion_factor*self.Lmax),
-                                                           Ly=math.ceil(self.expansion_factor*self.Lmax),
-                                                           Lz=math.ceil(self.expansion_factor*self.Lmax)),
-                                           particle_types=self.particle_types,
-                                           bond_types=['p-p-rigid-near', 'p-p-rigid-far',
-                                                       'p-p-soft-far', 'p-p-soft-near', 'p-p-cross', 
-                                                       'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
-                                           angle_types=['axis-angle-near', 'b-b-p-angle-near',
-                                                        'axis-angle-far', 'b-b-p-angle-far', 'p-b-p-angle',
-                                                        'b-b-cross-angle', 'p-p-cross-angle'],
-                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far', 'b-b-cross-dihedral']
-                                           )
-
-    def short_protocol(self, box_scale=1.2, buffer_distance=10.0,
-                       simulation_steps=1e5, final_steps=1e7, dt=0.001):
-        '''
-        Simple folding protocol
-        '''
-        misctools.color_print('CG3B SHORT PROTOCOL')
-
-        # Set box size
-        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-        # Disable far potentials
-        self.disable_far_potentials()
-
-        # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
-        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-        # Write PDB output
-        self.update_export_PDB()
-
-        try:
-            # Enable far potentials
-            misctools.color_print('CG3B FAR POTENTIALS ON')
-            self.enable_far_potentials()
-            self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Finally go for a longer run
-            misctools.color_print('CG3B FINAL LONG STEP')
-            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def single_step_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
-                             simulation_steps=1e5, final_steps=1e7, dt=0.001):
-        '''
-        Simple folding protocol
-        '''
-        misctools.color_print('CG3B SINGLE-STEP PROTOCOL')
-
-        # Set box size
-        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-        # Disable far potentials
-        self.disable_far_potentials()
-
-        # Disable near backbone dihedrals
-        self.disable_near_backbone_dihedrals()
-
-        # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
-        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-        # Write PDB output
-        self.update_export_PDB()
-
-        try:
-            for i in range(num_steps):
-                # Enable near backbone dihedrals
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS ON-CROSSOVERS ON' % (i+1))
-                self.enable_near_backbone_dihedrals()
-
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-                # Write PDB output
-                self.update_export_PDB()
-
-            # Enable far potentials
-            misctools.color_print('CG3B FAR POTENTIALS ON')
-            self.enable_far_potentials()
-            self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Finally go for a longer run
-            misctools.color_print('CG3B FINAL LONG STEP')
-            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def multi_step_minimize_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
-                                     simulation_steps=1e6, final_steps=1e6, dt=0.001):
-        '''
-        Multistep minimization protocol
-        '''
-
-        misctools.color_print('CG3B MULTI STEP MINIMIZE PROTOCOL')
-        # Set box size
-        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-        # Disable far potentials
-        self.disable_far_potentials()
-
-        # Disable near backbone dihedrals
-        self.disable_near_backbone_dihedrals()
-
-        # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
-        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-        # Write PDB output
-        self.update_export_PDB()
-
-        try:
-            for i in range(num_steps):
-
-                # 1. Disable near backbone dihedrals
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
-                self.disable_near_backbone_dihedrals()
-
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-
-                # 2. Enable near backbone dihedrals
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
-                self.enable_near_backbone_dihedrals()
-
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=False)
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-
-                # 3. Include all particles
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
-
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-                misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-
-                # 4. Enable far potentials
-                misctools.color_print('CG3B FAR POTENTIALS ON')
-                self.enable_far_potentials()
-                self.minimize(time_step=0.1*dt, nve_steps=0.1*simulation_steps, include_crossover=True)
-                self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            misctools.color_print('LJ ENERGY: %e' % (self.get_lj_energy()))
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-            # Finally go for a longer run
-            misctools.color_print('CG3B FINAL LONG STEP')
-
-            self.set_langevin_simulation_settings(time_step=0.0001, kT=self.kT_langevin, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps,
-                                           include_crossover=True)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def multi_step_simulate_protocol(self, box_scale=1.2, buffer_distance=10.0, num_steps=3,
-                                     simulation_steps=1e6, final_steps=1e6, dt=0.0001):
-        '''
-        Multistep minimization protocol
-        '''
-
-        misctools.color_print('CG3B MULTI STEP SIMULATE PROTOCOL')
-        # Set box size
-        self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-        # Disable far potentials
-        self.disable_far_potentials()
-
-        # Disable near backbone dihedrals
-        self.disable_near_backbone_dihedrals()
-
-        # Turn on electrostatics repulsion
-        misctools.color_print('CG3B ELECTROSTATICS REPULSION ON')
-        self.ramp_up_electrostatics(simulation_steps=0.1*simulation_steps, dt=0.1*dt)
-        self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-        # Write PDB output
-        self.update_export_PDB()
-
-        try:
-            for i in range(num_steps):
-
-                # 1.Disable near backbone dihedrals
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS OFF - CROSSOVERS ON' % (i+1))
-                self.disable_near_backbone_dihedrals()
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 2. Enable near backbone dihedrals
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS OFF' % (i+1))
-                self.enable_near_backbone_dihedrals()
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=False)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=False)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=False)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=False)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 3. Include all particles
-                misctools.color_print('CG3B STEP %2d: DIHEDRALS ON - CROSSOVERS ON' % (i+1))
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                # 4. Activate electrostatics phosphate-phosphate repulsion
-                misctools.color_print('CG3B FAR POTENTIALS ON')
-                self.enable_far_potentials()
-
-                self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-                self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-                self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-                self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            self.set_nvt_simulation_settings(time_step=dt, include_crossover=True)
-            self.folding_protocol_run_upto(nvt_steps=1e5, include_crossover=True)
-            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            self.set_langevin_simulation_settings(time_step=dt, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=simulation_steps, include_crossover=True)
-            self.scale_cuboid_box_adaptively(box_scale, buffer_distance)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-            # Finally go for a longer run
-            misctools.color_print('CG3B FINAL LONG STEP')
-
-            self.set_langevin_simulation_settings(time_step=dt, kT=self.kT_langevin, include_crossover=True)
-            self.folding_protocol_run_upto(langevin_steps=final_steps, include_crossover=True)
-
-            # Write PDB output
-            self.update_export_PDB()
-
-        except RuntimeError as err:
-            # Catch error
-            self.catch_sim_error(err)
-
-    def initialize_particles(self):
-        '''
-        Initialize rigid body centers and velocities
-        '''
-        # Assign particle positions, moment inertia and type id
-        self.snapshot.particles.position[:]       = self.expansion_factor*np.array(self.particle_positions)
-        self.snapshot.particles.moment_inertia[:] = self.particle_moment_inertia
-        self.snapshot.particles.typeid[:]         = self.particle_type_ids
-
-        # Assign velocities
-        self.snapshot.particles.velocity[:] = np.random.normal(0.0, np.sqrt(0.8 / 1.0), [self.snapshot.particles.N, 3])
-
-        # Assign charges
-        self.snapshot.particles.charge[:]  = self.particle_charges
-
-        # Read the snapshot and create neighbor list
-        self.system = init.read_snapshot(self.snapshot)
-
-    def turn_on_electrostatics(self):
-        '''
-        Turn on electrostatics repulsion between phosphates
-        '''
-        self.update_lj_potentials('p-p-intrin', self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
-        self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], self.sim_params['el-p-p']['r0'])
-
-    def ramp_up_electrostatics(self, nsteps=2, simulation_steps=1e5, dt=0.001):
-        '''
-        Ramp up eceltrostatics gradually
-        '''
-        lj_r0_list = np.linspace(self.sim_params['lj-p-p-intrin']['r0'], self.sim_params['el-p-p']['r0'], num=nsteps)
-
-        # Go through all the r0 in list
-        for r0 in lj_r0_list:
-            self.update_lj_potentials('p-p-intrin', self.sim_params['el-p-p']['k'], r0)
-            self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], r0)
-            self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
-
-    def get_lj_energy(self):
-        '''
-        Get lj energy
-        '''
-        return self.lj_potential.get_energy(self.final_group)
-
-    def get_dihedral_energy(self):
-        '''
-        Get dihedral energy
-        '''
-        return self.dtable.get_energy(self.final_group)
-
-    def set_lj_potentials(self):
-        '''
-        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
-        '''
-        self.nl_lj = md.nlist.tree()
-
-        # Save sigma value
-        self.lj_sigma   = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['r0'],
-                           'p-p-inter':  self.sim_params['lj-p-p-inter']['r0'],
-                           'h-h': self.sim_params['lj-h-h']['r0'],
-                           'p-b': self.sim_params['lj-p-b']['r0'],
-                           'b-b': self.sim_params['lj-b-b']['r0']}
-
-        self.lj_epsilon = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['k'],
-                           'p-p-inter':  self.sim_params['lj-p-p-inter']['k'],
-                           'h-h': self.sim_params['lj-h-h']['k'],
-                           'p-b': self.sim_params['lj-p-b']['k'],
-                           'b-b': self.sim_params['lj-b-b']['k']}
-
-        # Maximum sigma value in the system
-        max_sigma = max(self.lj_sigma.values())
-
-        # Prepare LJ potential
-        self.lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
-        self.lj_potential.set_params(mode='shift')
-
-        # Make all interactions off
-        self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
-        # Set LJ parameters for all pair types
-        for lj_name in self.lj_map:
-            for type_a, type_b in self.lj_map[lj_name]:
-                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon[lj_name],
-                                                 sigma=self.lj_sigma[lj_name],
-                                                 r_cut=self.lj_sigma[lj_name]*2.0**(1.0/6))
-
-    def update_lj_potentials(self, lj_name, lj_epsilon, lj_sigma):
-        '''
-        Update lj parameters for an lj-pair
-        '''
-        # Set LJ parameters for all pair types
-        if lj_name in self.lj_map:
-            for type_a, type_b in self.lj_map[lj_name]:
-                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=lj_epsilon,
-                                                 sigma=lj_sigma,
-                                                 r_cut=lj_sigma*2.0**(1.0/6))
-
-    def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
-        '''
-        Set harmonic bonds
-        '''
-        self.harmonic_bond = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
-
-        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far',   k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
-
-        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
-
-    def disable_bb_potentials(self):
-        '''
-        Disable all bb potentials setting spring constants t0 0
-        '''
-        self.update_harmonic_angle('b-b-cross-angle', spring_constant=0)
-
-        self.update_harmonic_bond('b-b-cross', spring_constant=0)
-
-    def enable_bb_potentials(self, spring_constant=2000):
-        '''
-        Enable bb potentials setting the right spring constants
-        '''
-        self.update_harmonic_angle('b-b-cross-angle', spring_constant=spring_constant)
-
-        self.update_harmonic_bond('b-b-cross', spring_constant=spring_constant)
-
-    def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
-        '''
-        Update single harmonic bond
-        '''
-        if spring_constant is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
-
-        if spring_distance is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
-
-    def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
-        '''
-        Set harmonic bonds
-        '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
-
-        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far',   k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
-
-        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
-
-    def params_to_harmonic_bonds(self):
-        '''
-        Update harmonic bond parameters from the sim params dictionary
-        '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
-
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=self.sim_params['p-p-cross']['k'],
-                                          r0=self.sim_params['p-p-cross']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('b-b-near', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
-                                          r0=self.sim_params['p-b']['r0'])
-
-        self.harmonic_bond.bond_coeff.set('b-b-cross', k=self.sim_params['b-b-cross']['k'],
-                                          r0=self.sim_params['b-b-cross']['r0'])
-
-    def set_harmonic_angles(self, spring_constant=1000.0):
-        '''
-        Set harmonic bonds
-        '''
-        self.harmonic_angle = md.angle.harmonic()
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
-
-    def update_harmonic_angles(self, spring_constant=1000.0):
-        '''
-        Set harmonic bonds
-        '''
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
-
-    def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
-        '''
-        Update harmonic angle
-        '''
-        if spring_constant is not None:
-            self.harmonic_angle.angle_coeff.set(angle_name,  k=spring_constant)
-
-        if spring_angle is not None:
-            self.harmonic_angle.angle_coeff.set(angle_name,  t0=spring_angle)
-
-    def params_to_harmonic_angles(self):
-        '''
-        Update harmonic angle parameters from the sim params dicionary
-        '''
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=self.sim_params['p-b-p-angle']['k'],
-                                            t0=self.sim_params['p-b-p-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
-                                            t0=self.sim_params['b-b-cross-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle', k=self.sim_params['p-p-cross-angle']['k'],
-                                            t0=self.sim_params['p-p-cross-angle']['r0'])
-
-    def disable_harmonic_angles(self):
-        '''
-        Disable harmonic angles
-        '''
-        self.harmonic_angle.disable()
-
-    def enable_harmonic_angles(self):
-        '''
-        Enable harmonic angles
-        '''
-        self.harmonic_angle.enable()
-
-    def set_harmonic_dihedrals(self, spring_constant=1000.0):
-        '''
-        Set harmonic dihedral
-        '''
-        self.dtable = md.dihedral.table(width=10000)
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=0.0))
-
-    def update_harmonic_dihedrals(self, spring_constant=1000):
-        '''
-        Update harmonic dihedrals
-        '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=0.0))
-
-    def update_harmonic_dihedral(self, dihedral_name, spring_constant=None, dihedral_angle=None):
-        '''
-        Update harmonic angle
-        '''
-        if spring_constant is not None and dihedral_angle is not None:
-            self.dtable.dihedral_coeff.set(dihedral_name, func=self.dihedral_func,
-                                           coeff=dict(kappa=spring_constant, theta0=dihedral_angle))
-
-    def params_to_harmonic_dihedrals(self):
-        '''
-        Update harmonic dihedral parameters from sim params
-        '''
-
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['b-b-cross-dihedral']['k'],
-                                                  theta0=self.sim_params['b-b-cross-dihedral']['r0']))
-
-    def disable_far_potentials(self):
-        '''
-        Disable far potentials
-        '''
-
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=0,
-                                          r0=self.sim_params['b-b']['r0'])
-
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=0,
-                                          r0=self.sim_params['p-p-rigid']['r0'])
-
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=0,
-                                          r0=self.sim_params['p-p-soft']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=0,
-                                            t0=self.sim_params['axis-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=0,
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
-
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=0,
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-    def enable_far_potentials(self):
-        '''
-        Enable far potentials
-        '''
-
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
-
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
-
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-    def disable_harmonic_dihedrals(self):
-        '''
-        Disable harmonic dihedrals
-        '''
-        self.dtable.disable()
-
-    def enable_harmonic_dihedrals(self):
-        '''
-        Enable harmonic dihedrals
-        '''
-        self.dtable.enable()
-
-    def disable_near_backbone_dihedrals(self):
-        '''
-        Disable near-backbone dihedrals
-        '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=0.0,
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-    def enable_near_backbone_dihedrals(self):
-        '''
-        Disable near-backbone dihedrals
-        '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-    def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
-
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group = group.tag_list(name='cross_nvt', tags=self.crossover_particles)
-
-            # Get the non-rigid particle group
-            self.final_group  = group.difference('nocross_nvt', a=group.all(), b=self.cross_group)
-
-        # Set the integrator
-        if self.nvt[include_crossover] is None:
-            self.nvt[include_crossover] = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
-
-        self.nvt[include_crossover].disable()
-
-    def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True,
-                                         rand_seed=42):
-
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
-
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group = group.tag_list(name='cross_langevin', tags=self.crossover_particles)
-
-            # Get the non-rigid particle group
-            self.final_group = group.difference('nocross_langevin', a=group.all(), b=self.cross_group)
-
-        # Set the integrator
-        if self.langevin[include_crossover] is None:
-            self.langevin[include_crossover] = md.integrate.langevin(group=self.final_group, dscale=1, kT=kT,
-                                                                     seed=rand_seed)
-
-        self.langevin[include_crossover].disable()
-
-    def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
-
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
-                                                                  ftol=1e-2, Etol=1e-7)
-        self.mode_minimize_fire.reset()
-
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group   = group.tag_list(name='cross_nve', tags=self.crossover_particles)
-
-            # Soft group
-            self.soft_group    = group.tag_list(name='soft_nve', tags=self.soft_particles)
-
-            # Get the non-rigid particle group
-            self.nocross_group = group.difference('nocross_nve', a=group.all(), b=self.cross_group)
-
-            # Get the non-rigid particle group
-            self.final_group   = group.difference('nocross_nosoft_nve', a=self.nocross_group, b=self.soft_group)
-        # Set the integrator
-        if self.nve[include_crossover] is None:
-            self.nve[include_crossover] = md.integrate.nve(group=self.final_group)
-
-        self.nve[include_crossover].disable()
-
-    def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
-        '''
-        Folding protocol run upto
-        '''
-        # 1. Use nve integrator
-        if nve_steps > 0:
-            self.num_steps += nve_steps
-
-            self.nve[include_crossover].enable()
-            self.run_upto(self.num_steps)
-            self.nve[include_crossover].disable()
-
-        # 2. Use nvt integrator
-        if nvt_steps > 0:
-            self.num_steps += nvt_steps
-
-            self.nvt[include_crossover].enable()
-            self.run_upto(self.num_steps)
-            self.nvt[include_crossover].disable()
-
-        # 3. Use langevin integrator
-        if langevin_steps > 0:
-            self.num_steps += langevin_steps
-
-            self.langevin[include_crossover].enable()
-            self.run_upto(self.num_steps)
-            self.langevin[include_crossover].disable()
-
-    def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
-        '''
-        Folding protocol run upto
-        '''
-        # 1. Use nve integrator
-        if nve_steps > 0:
-            self.num_steps += nve_steps
-
-            self.nve[include_crossover].enable()
-            self.run(self.num_steps)
-            self.nve[include_crossover].disable()
-
-        # 2. Use nvt integrator
-        if nvt_steps > 0:
-            self.nvt[include_crossover].enable()
-            self.run(nvt_steps)
-            self.nvt[include_crossover].disable()
-
-        # 3. Use langevin integrator
-        if langevin_steps > 0:
-
-            self.langevin[include_crossover].enable()
-            self.run(langevin_steps)
-            self.langevin[include_crossover].disable()

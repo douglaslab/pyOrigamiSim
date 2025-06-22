@@ -16,7 +16,7 @@ import origamitools.mathtools as mathtools
 import fileio.origamipdb as PDB
 from fileio.origamipdb import REFAAA, REFTTT
 
-from origamisimulations.simulations import RigidBodySimulation, CG3BodySimulation
+from origamisimulations.simulations import RigidBodySimulation
 
 
 class Origami:
@@ -1720,6 +1720,7 @@ class Origami:
             rigid_body.sim_particle_positions  = []
             rigid_body.sim_particle_velocities = []
             rigid_body.sim_particle_charges    = []
+            rigid_body.sim_particle_orientations = []
 
             # Iterate over each nucleotide group in rigid body
             for nucleotide_group in rigid_body.nucleotide_groups:
@@ -1744,6 +1745,7 @@ class Origami:
                         rigid_body.sim_particle_positions.append(nucleotide.coordinates["phosphate"])
                         rigid_body.sim_particle_velocities.append(nucleotide.velocities["phosphate"])
                         rigid_body.sim_particle_charges.append(0)
+                        rigid_body.sim_particle_orientations.append((1.0, 0.0, 0.0, 0.0))
                         self.RB_simulation.particle_diameters.append(0.6)
 
                         # Update the map
@@ -1760,6 +1762,7 @@ class Origami:
                 rigid_body.sim_particle_positions.append(base_nucleotide_list[0].coordinates["base"])
                 rigid_body.sim_particle_velocities.append(base_nucleotide_list[0].velocities["base"])
                 rigid_body.sim_particle_charges.append(0)
+                rigid_body.sim_particle_orientations.append((1.0, 0.0, 0.0, 0.0))
                 self.RB_simulation.particle_diameters.append(0.3)
 
                 # Update nucleotide base particle ids
@@ -1771,6 +1774,7 @@ class Origami:
 
                 # Update particle id
                 particle_id += 1
+
 
     def prepare_RB_harmonic_bonds(self):
         '''
