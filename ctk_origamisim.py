@@ -78,6 +78,9 @@ def main():
     parser.add_argument("-bodyfactor",    "--bodyfactor", type=float, help="Body expansioon coefficient", default=2.0)
     parser.add_argument("-latticefactor", "--latticefactor", type=float, help="Lattice expansioon coefficient", default=1.34)
 
+    parser.add_argument("-nickfactor", "--nickfactor", type=float,
+                        help="Nick stiffness factor", default=0.01)
+
     parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip'], default='minimize',
                         help="Rigidbody simulation protocol")
     parser.add_argument("-rbparams", "--rbparams", type=str,
@@ -121,6 +124,9 @@ def main():
     parser.add_argument("-nosim", "--nosimulation",  action='store_true',
                         help="Do not perform the simulation")
 
+    parser.add_argument("-nodihedral", "--nodihedral",  action='store_true',
+                        help="Do not have backbone dihedral potential")
+
     args = parser.parse_args()
 
     # Prepare args dict
@@ -136,6 +142,7 @@ def main():
                  'vmd':         args.vmd,
                  'maxhours':    args.maxhours,
                  'verbose':     args.verbose,
+                 'nickfactor':  args.nickfactor,
                  'bodyfactor':  args.bodyfactor,
                  'latticefactor': args.latticefactor,
                  'rb':          args.rb,
@@ -157,7 +164,8 @@ def main():
                  'rbport':      args.rbport,
                  'cgport':      args.cgport,
                  'fullatom':    args.fullatom,
-                 'nosimulation':args.nosimulation
+                 'nosimulation':args.nosimulation,
+                 'nodihedral':  args.nodihedral
                  }
 
     # Read config file
@@ -177,6 +185,11 @@ def main():
     rb_sim_parameters    = misctools.parse_sim_parameters(args_dict['rbparams'])
     cg3b_sim_parameters  = misctools.parse_sim_parameters(args_dict['cgparams'])
 
+    # No dihedral
+    if args_dict['nodihedral']:
+        cg3b_sim_parameters['backbone-dihedral'] = {'k': 0}
+        cg3b_sim_parameters['backbone-dihedral-nick'] = {'k': 0}
+        
     # Initialize cadnano
     app = cadnano.app()
     doc = app.document = Document()
@@ -419,6 +432,8 @@ def main():
     CG3B_simulation.set_backup_gsd(CG3B_backup_filename)
     CG3B_simulation.set_CG3B_pdb_file(CG3B_final_pdb)
     CG3B_simulation.set_temperature(args_dict['cgtemp'])
+    CG3B_simulation.set_nickfactor(args_dict['nickfactor'])
+
     # Full atom option
     if args_dict['fullatom']:
         CG3B_simulation.set_FULL_pdb_file(CG3B_final_full_pdb)
