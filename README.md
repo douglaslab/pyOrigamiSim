@@ -67,3 +67,8 @@ cmake -DOVITO_BUILD_DOCUMENTATION=ON \
 `make -j20`
 
 - Add `build/bin` to `PATH`.
+
+#### Docker instructions
+
+- `docker build -t origamisim .`
+- `docker run -it --gpus all -v <DESIGN DIRECTORY>:/data origamisim:latest -i /data/<CADNANO FILE>`
