@@ -65,7 +65,7 @@ def main():
     parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
-    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
+    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=1.0)  #Set to 1.0 for RTX4090 mobile GPU with 16GB memory
     parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
