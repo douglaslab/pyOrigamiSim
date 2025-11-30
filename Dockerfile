@@ -115,5 +115,5 @@ RUN pip install --no-cache-dir "gsd>=2.0,<3.0" || pip install --no-cache-dir gsd
 ENV PYTHONPATH=/pyOrigamiSim:$PYTHONPATH
 ENV PATH=/pyOrigamiSim:$PATH
 RUN chmod +x /pyOrigamiSim/ctk_origamisim.py
-ENTRYPOINT ["/pyOrigamiSim/ctk_origamisim.py"]
-CMD ["--help"]
+# ENTRYPOINT ["/pyOrigamiSim/ctk_origamisim.py"]
+#CMD ["--help"]
