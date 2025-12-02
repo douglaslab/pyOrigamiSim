@@ -105,6 +105,7 @@ ENV PYTHONPATH=/cadnano2.5/cadnano:$PYTHONPATH
 # Install dependencies for pyOrigamiSim
 # Note: Some packages in requirements.txt require Python 3.6+, so we install compatible versions for Python 3.5
 WORKDIR /pyOrigamiSim
+COPY entrypoint.sh /entrypoint.sh
 COPY . /pyOrigamiSim
 # Install compatible versions for Python 3.5 (numpy, scipy, pandas already installed)
 # Install packages that are compatible with Python 3.5
@@ -115,5 +116,5 @@ RUN pip install --no-cache-dir "gsd>=2.0,<3.0" || pip install --no-cache-dir gsd
 ENV PYTHONPATH=/pyOrigamiSim:$PYTHONPATH
 ENV PATH=/pyOrigamiSim:$PATH
 RUN chmod +x /pyOrigamiSim/ctk_origamisim.py
-ENTRYPOINT ["/pyOrigamiSim/ctk_origamisim.py"]
-CMD ["--help"]
+RUN chmod +x /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]
