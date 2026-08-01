@@ -465,6 +465,30 @@ class Origami:
         for rigid_body in self.rigid_bodies+self.soft_bodies:
             rigid_body.initialize()
 
+    def resolve_rigid_body_protocol(self, requested_protocol):
+        """Resolve automatic RB routing from the ingested body topology.
+
+        ``cluster_nucleotide_groups`` is the source of truth for the rigid-body
+        count.  A design with zero or one rigid body needs no inter-body
+        relaxation, while every multi-body design sent through ``auto`` must
+        enter the full RB minimization protocol.  Explicit non-auto protocols
+        remain available for controlled protocol experiments.
+        """
+        detected_count = len(self.rigid_bodies)
+        if detected_count != self.num_rigid_bodies:
+            raise RuntimeError(
+                'Rigid-body topology count mismatch: num_rigid_bodies=%d, '
+                'len(rigid_bodies)=%d' %
+                (self.num_rigid_bodies, detected_count))
+
+        if requested_protocol == 'auto':
+            if detected_count <= 1:
+                return 'skip', 'single-rigid-body-fast-path'
+            return 'minimize', 'multi-rigid-body-detected'
+        if requested_protocol == 'skip':
+            return 'skip', 'requested'
+        return requested_protocol, 'requested-explicit-protocol'
+
     def assign_ssDNA_cluster_groups(self):
         # Initialize lists and values
         self.soft_bodies        = []

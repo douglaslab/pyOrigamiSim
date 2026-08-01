@@ -40,8 +40,10 @@ def main():
     parser.add_argument("-bodyfactor",    "--bodyfactor", type=float, help="Body expansioon coefficient", default=2.0)
     parser.add_argument("-latticefactor", "--latticefactor", type=float, help="Lattice expansioon coefficient", default=1.34)
 
-    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip'], default='minimize',
-                        help="Rigidbody simulation protocol")
+    parser.add_argument("-rb",  "--rb",       type=str, choices=['multi', 'minimize', 'single', 'skip', 'auto'], default='minimize',
+                        help="Rigidbody simulation protocol. 'auto' uses the ingested topology: "
+                             "zero/one body skips RB, while multiple bodies run minimize. "
+                             "'single' is an explicit experimental protocol, not a one-domain classifier.")
     parser.add_argument("-rbparams", "--rbparams", type=str,
                         help="Potential parameters for rigid body simulation", default='')
     parser.add_argument("-rbcutoff", "--rbcutoff", type=float,
@@ -179,6 +181,18 @@ def main():
     new_origami.initialize_rigid_bodies()
     new_origami.set_nucleotide_sequences()
     new_origami.set_nucleotide_types()
+
+    # Resolve automatic routing only after ingestion has established the
+    # connected rigid-body topology.
+    requested_rb_protocol = args_dict['rb']
+    resolved_rb_protocol, rb_route_reason = (
+        new_origami.resolve_rigid_body_protocol(requested_rb_protocol))
+    args_dict['rb_requested_protocol'] = requested_rb_protocol
+    args_dict['rb_detected_body_count'] = new_origami.num_rigid_bodies
+    args_dict['rb'] = resolved_rb_protocol
+    args_dict['rb_resolved_protocol'] = resolved_rb_protocol
+    args_dict['rb_executed_protocol'] = resolved_rb_protocol
+    args_dict['rb_route_reason'] = rb_route_reason
 
     # Determine CG3B simulation settings based on the number of dsDNA skips and inserts
     if new_origami.get_dsDNA_skips_inserts() == 0:
@@ -335,6 +349,10 @@ def main():
                                             bond_tolerance=args_dict['rbcutoff'],
                                             simulation_steps=args_dict['rbnsteps'],
                                             final_steps=args_dict['rbfsteps'])
+        else:
+            raise RuntimeError(
+                'Unresolved rigid-body protocol reached execution: %r' %
+                args_dict['rb'])
 
         # Store the final snapshot
         RB_simulation.make_init_gsd(RB_final_filename)
