@@ -1165,13 +1165,19 @@ class RigidBodySimulation(Simulation):
 
             # Read distances and get the minimum interbody distance
             self.read_distances()
-            self.get_min_max_interbody_distances()
+            if self.get_min_max_interbody_distances():
+                misctools.color_print(
+                    'Current min interbody distance is %.1f nm' %
+                    self.min_interbody_distance)
 
-            misctools.color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
-
-            # If minimum interbody distance is smaller than the cutoff value, quit
-            if self.min_interbody_distance < bond_tolerance:
-                break
+                # If minimum interbody distance is smaller than the cutoff
+                # value, quit.
+                if self.min_interbody_distance < bond_tolerance:
+                    break
+            elif i == 0:
+                misctools.color_print(
+                    'No interbody constraints; running the full RB '
+                    'compaction schedule')
 
             # Get new radius and nn-distance
             optim_radius = self.optim_radius_list[i+1]
@@ -1359,13 +1365,19 @@ class RigidBodySimulation(Simulation):
 
             # Read distances and get the minimum interbody distance
             self.read_distances()
-            self.get_min_max_interbody_distances()
+            if self.get_min_max_interbody_distances():
+                misctools.color_print(
+                    'Current min interbody distance is %.1f nm' %
+                    self.min_interbody_distance)
 
-            misctools.color_print('Current min interbody distance is %.1f nm' % (self.min_interbody_distance))
-
-            # If minimum interbody distance is smaller than the cutoff value, quit
-            if self.min_interbody_distance < bond_tolerance:
-                break
+                # If minimum interbody distance is smaller than the cutoff
+                # value, quit.
+                if self.min_interbody_distance < bond_tolerance:
+                    break
+            elif i == 0:
+                misctools.color_print(
+                    'No interbody constraints; running the full RB '
+                    'compaction schedule')
 
             # Get new radius and nn-distance
             optim_radius = self.optim_radius_list[i+1]
@@ -1497,9 +1509,16 @@ class RigidBodySimulation(Simulation):
         '''
         Get min and max interbody distances
         '''
-        distance_list = [self.bond_distances['interbody'][key] for key in self.bond_distances['interbody']]
+        interbody_distances = self.bond_distances.get('interbody', {})
+        if not interbody_distances:
+            self.min_interbody_distance = None
+            self.max_interbody_distance = None
+            return False
+
+        distance_list = list(interbody_distances.values())
         self.min_interbody_distance = min(distance_list)
         self.max_interbody_distance = max(distance_list)
+        return True
 
     def init_from_gsd(self, init_file, restart_file):
         '''
