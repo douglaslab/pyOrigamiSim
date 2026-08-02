@@ -309,7 +309,9 @@ class Simulation:
         Set particle diameter
         '''
         # Fix diameters for visualization
-        for i in range(0, len(self.system.particles)):
+        # Only set diameters for particles we have diameter data for
+        # (rigid body constituent particles are created after and don't need diameters set)
+        for i in range(0, len(self.particle_diameters)):
             self.system.particles[i].diameter = self.particle_diameters[i]
 
     def initialize_velocities(self, kT=1.0):
@@ -539,13 +541,13 @@ class Simulation:
         '''
         if os.path.isfile(self.movie_filename):
             # Read movie trajectories
-            movie_trajectories = gsd.hoomd.open(self.movie_filename, mode='rb')
+            movie_trajectories = gsd.hoomd.open(self.movie_filename, mode='r')
 
             # Open backup file for write
             if os.path.isfile(self.backup_filename):
-                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='rb+')
+                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='r+')
             else:
-                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='wb')
+                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='w')
 
             # Append the backup file
             backup_trajectories.append(movie_trajectories[-1])
@@ -700,7 +702,7 @@ class Simulation:
         '''
         Read gsd file
         '''
-        self.trajectory     = gsd.hoomd.open(self.gsd_filename, 'rb')
+        self.trajectory     = gsd.hoomd.open(self.gsd_filename, 'r')
         self.final_snapshot = self.trajectory[-1]
 
     def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0):

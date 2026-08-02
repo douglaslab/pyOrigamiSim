@@ -2440,7 +2440,7 @@ class Origami:
         Update particle coordinates from RB simulation snapshot
         '''
         # Read the trajectory
-        t = gsd.hoomd.open(name=output_gsd_file, mode='rb')
+        t = gsd.hoomd.open(name=output_gsd_file, mode='r')
 
         # Get the final snapshot
         self.RB_final_snapshot = t[-1]
@@ -2493,7 +2493,7 @@ class Origami:
         Update particle coordinates from RB simulation snapshot
         '''
         # Read the trajectory
-        t = gsd.hoomd.open(name=output_gsd_file, mode='rb')
+        t = gsd.hoomd.open(name=output_gsd_file, mode='r')
 
         # Get the final snapshot
         self.CG3B_final_snapshot = t[-1]

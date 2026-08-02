@@ -208,8 +208,8 @@ class RefDNA(OrigamiPDB):
     def __init__(self, fname=None, chainID=None, resSeq=None):
         super().__init__(fname)
 
-        self.axis_vec = np.array([0, 0, 1], dtype=np.float)
-        self.origin   = np.array([0, 0, 0], dtype=np.float)
+        self.axis_vec = np.array([0, 0, 1], dtype=np.float64)
+        self.origin   = np.array([0, 0, 0], dtype=np.float64)
         self.radius   = None
 
         # Pivot atom name
