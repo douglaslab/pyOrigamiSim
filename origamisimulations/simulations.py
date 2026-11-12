@@ -13,6 +13,7 @@ import os
 import math
 import numpy as np
 import gsd.hoomd
+from scipy.spatial.transform import Rotation as scipy_rotation
 
 import hoomd
 from hoomd import md
@@ -1843,10 +1844,39 @@ class RigidBodySimulation(Simulation):
         '''
         self.soft_bodies = self.origami.central_ssDNA_nucleotides
 
+    def body_principal_frame(self, relative_positions):
+        '''
+        Principal moments of inertia and orientation of a rigid body with unit mass distributed
+        evenly over its constituent particles (relative_positions are measured from the center).
+
+        Returns the principal moments, the body orientation quaternion (w, x, y, z) and the
+        constituent positions in the principal (body) frame.
+        '''
+        positions = np.asarray(relative_positions, dtype=float)
+        mass      = 1.0/len(positions)
+
+        # Inertia tensor
+        inertia = mass*(np.sum(positions**2)*np.eye(3) - positions.T @ positions)
+
+        # Principal axes (columns of the rotation matrix)
+        moments, rotation = np.linalg.eigh(inertia)
+        if np.linalg.det(rotation) < 0:
+            rotation[:, 0] *= -1
+
+        # Body frame positions and orientation quaternion (scipy returns x, y, z, w)
+        body_positions = positions @ rotation
+        x, y, z, w     = scipy_rotation.from_matrix(rotation).as_quat()
+
+        return np.clip(moments, 0.0, None), (w, x, y, z), body_positions
+
     def create_rigid_bodies(self):
 
         # Create rigid particles
         self.rigid_constraint = md.constrain.Rigid()
+
+        # Moments of inertia and orientations of the rigid body centers
+        center_moments      = {}
+        center_orientations = {}
 
         for rigid_body in self.rigid_bodies:
 
@@ -1854,14 +1884,30 @@ class RigidBodySimulation(Simulation):
             rigid_body_type = rigid_body.sim_rigid_body_type
 
             # Subtract rigid body center of mass from every particle position
-            particle_positions = [tuple(particle_position-rigid_body.center_mass)
+            particle_positions = [particle_position-rigid_body.center_mass
                                   for particle_position in rigid_body.sim_particle_positions]
+
+            # The origami model assigns a unit moment of inertia, which lets large bodies spin up
+            # unphysically fast under large torques in HOOMD >= 3. Use the moment of inertia of
+            # the body (unit mass) and express the constituents in its principal frame.
+            moments, orientation, body_positions = self.body_principal_frame(particle_positions)
+
+            center_moments[rigid_body.sim_rigid_body_id]      = moments
+            center_orientations[rigid_body.sim_rigid_body_id] = orientation
 
             # Set rigid body parameters
             self.rigid_constraint.body[rigid_body_type] = {
                 'constituent_types': rigid_body.sim_particle_types,
-                'positions': particle_positions,
-                'orientations': [(1.0, 0.0, 0.0, 0.0)]*len(particle_positions)}
+                'positions': [tuple(position) for position in body_positions],
+                'orientations': [(1.0, 0.0, 0.0, 0.0)]*len(body_positions)}
+
+        # Assign the moments of inertia and orientations to the rigid body centers
+        def assign_body_frames(snapshot):
+            for center_id in center_moments:
+                snapshot.particles.moment_inertia[center_id] = center_moments[center_id]
+                snapshot.particles.orientation[center_id]    = center_orientations[center_id]
+
+        self.modify_snapshot(assign_body_frames)
 
         # Create rigid bodies. The constituent particles are appended after the existing
         # particles in the order of the rigid body centers, as in HOOMD 2.
