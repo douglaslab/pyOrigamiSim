@@ -181,6 +181,12 @@ def main():
         parser.print_help()
         sys.exit('Input file does not exist!')
 
+    # Realtime VMD visualization relied on IMD, which was removed in HOOMD-blue 3
+    if args_dict['vmd']:
+        misctools.color_print('-vmd is not supported with HOOMD-blue >= 3 (IMD was removed). '
+                              'Open the *_RB.gsd and *_CG3B.gsd trajectories in VMD (gsd-vmd plugin) or OVITO.')
+        args_dict['vmd'] = False
+
     # Parse the simulation parameters
     rb_sim_parameters    = misctools.parse_sim_parameters(args_dict['rbparams'])
     cg3b_sim_parameters  = misctools.parse_sim_parameters(args_dict['cgparams'])
@@ -446,7 +452,6 @@ def main():
         CG3B_simulation.initialize_particles()
         CG3B_simulation.expand_simulation(1.0)
         CG3B_simulation.make_init_gsd(CG3B_init_gsd)
-        CG3B_simulation.make_init_xml(CG3B_init_xml)
 
     # Center particles
     CG3B_simulation.center_particles()

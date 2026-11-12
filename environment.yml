@@ -1,0 +1,20 @@
+# Conda environment for pyOrigamiSim with HOOMD-blue 7
+#   micromamba create -f environment.yml
+# On Linux with an NVIDIA GPU (driver supporting CUDA >= 12.9), select the GPU build:
+#   micromamba create -f environment.yml "hoomd=7.2.2=*gpu*"
+name: origamisim
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - hoomd=7.2.2
+  - gsd=5.0.1
+  - numpy=2.3.5
+  - pandas=2.3.3
+  - pyyaml=6.0.3
+  - scipy=1.16.3
+  - termcolor=3.2.0
+  - pip
+  - pip:
+      # Required by the cadnano2.5 fork (see README)
+      - PyQt6

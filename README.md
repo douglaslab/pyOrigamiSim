@@ -5,41 +5,23 @@ DNA origami simulator for 3D design
 - Use the `develop` branch on fork https://github.com/turalaksel/cadnano2.5
 
 ### HOOMD-BLUE
-- Use the `master` branch on fork https://github.com/turalaksel/hoomd-blue
+- Requires HOOMD-blue 7 (tested with 7.2.2) and gsd 5. The custom HOOMD 2 fork is no longer needed.
+- HOOMD-blue is distributed on conda-forge (not PyPI). Create the environment with micromamba (or conda):
+```
+micromamba create -f environment.yml                      # CPU (macOS, Linux)
+micromamba create -f environment.yml "hoomd=7.2.2=*gpu*"  # NVIDIA GPU on Linux (driver supporting CUDA >= 12.9)
+micromamba activate origamisim
+```
+- Add the cadnano2.5 fork to `PYTHONPATH` (e.g. `export PYTHONPATH=~/GitHub/cadnano2.5:~/GitHub/pyOrigamiSim`).
+  Set `QT_QPA_PLATFORM=offscreen` on headless machines.
+- Use `-cpu` to run on the CPU. Without a GPU-enabled HOOMD build, the simulation falls back to the CPU.
 
 ### VMD
-- For realtime visualization of the simulation, VMD (http://www.ks.uiuc.edu/Research/vmd/) is required. Realtime visualization is enabled via `-vmd` argument on command line. `vmd` should be set on `PATH`. 
+- Realtime visualization through IMD (`-vmd`) was removed in HOOMD-blue 3 and is no longer supported.
+  Open the `*_RB.gsd` and `*_CG3B.gsd` trajectories in VMD with the [gsd-vmd](https://github.com/mphoward/gsd-vmd) plugin (>= 0.6.0) or in OVITO (>= 3.15.2).
 
 ### OVITO
-- Use the `master` branch on fork https://gitlab.com/turalaksel/ovito 
-
-#### HOOMD Build instructions on Ubuntu 16.04
-- Download toolkit 8.0 from this link: https://developer.nvidia.com/cuda-80-ga2-download-archive
-- Install CUDA8.0 (`not CUDA9.0`). Set CUDA variables in bash config file (`e.g. .bashrc`). <br>
-```
-export CUDA_HOME=/usr/local/cuda-8.0
-export PATH=/usr/local/cuda-8.0/bin:$PATH
-export LD_LIBRARY_PATH=/usr/local/cuda-8.0/lib64:$LD_LIBRARY_PATH
-```
-- Create a virtual environment with `python3.5`
-- **e.g.** `mkvirtualenv --python=/usr/bin/python3 cn25-hoomd`
-- `workon cn25-hoomd`
-- Install required packages inside virtual environment (Do not install `sqlite3` or `mpich2`).
-- `git clone https://github.com/turalaksel/hoomd-blue.git`
-- `cd hoomd-blue`
-- `mkdir build`
-- `cd build`
-- `cmake ../ -DCMAKE_CXX_FLAGS=-march=native -DCMAKE_C_FLAGS=-march=native -DENABLE_CUDA=ON`
-- `make -j20`
-- `make test` to check any errors.
-- Add `build` to `PYTHONPATH`.
-
-#### HOOMD Build instructions on MacOS Sierra
-- Install `CUDA8.0` as described in [pdf](https://developer.nvidia.com/compute/cuda/8.0/Prod2/docs/sidebar/CUDA_Installation_Guide_Mac-pdf)
-- Install `gfxCardStatus v2.3`. Check `Discrete Only`. In `Preferences`, check `Load gfxCardStatus at Startup`.
-- Uncheck `Automatic Graphics Switching` in `Energy Saver` in `System Preferences`.
-- Have eGPU installed using [automate-eGPU](https://github.com/goalque/automate-eGPU).
-
+- OVITO >= 3.15.2 reads the GSD files written by HOOMD-blue 7.
 
 #### OVITO Build instructions on Ubuntu 16.04
 - Install the dependencies.<br>
@@ -70,5 +52,6 @@ cmake -DOVITO_BUILD_DOCUMENTATION=ON \
 
 #### Docker instructions
 
+- The image uses the conda-forge HOOMD-blue 7 GPU build. The host NVIDIA driver must support CUDA >= 12.9.
 - `docker build -t origamisim .`
 - `docker run -it --gpus all -v <DESIGN DIRECTORY>:/data origamisim:latest -i /data/<CADNANO FILE>`

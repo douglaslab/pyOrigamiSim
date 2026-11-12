@@ -8,16 +8,61 @@
 import sys
 import subprocess
 import datetime
+import itertools
 import os
 import math
 import numpy as np
 import gsd.hoomd
 
-from hoomd import dump, context, data, group, init, run, run_upto, analyze, deprecated
+import hoomd
 from hoomd import md
 
 import origamitools.misctools as misctools
 import origamitools.mathtools as mathtools
+
+# HOOMD-blue 2 used a single global execution context. HOOMD-blue >= 3 uses explicit
+# device and Simulation objects. The device is shared by the RB and CG3B simulations.
+_DEVICE = None
+
+# Wall time stop (seconds since epoch). Replaces the HOOMD 2 HOOMD_WALLTIME_STOP variable.
+_WALLTIME_STOP = None
+
+# HOOMD 2 neighbor lists excluded these interactions by default (HOOMD >= 3 only excludes bonds)
+NLIST_EXCLUSIONS = ('bond', 'constraint', 'body')
+
+# HOOMD 2 default neighbor list buffer distance (r_buff)
+NLIST_BUFFER = 0.4
+
+
+class WalltimeLimitReached(Exception):
+    '''
+    Raised when the wall time set with Simulation.set_wall_time is exceeded
+    (replaces hoomd.WalltimeLimitReached from HOOMD 2)
+    '''
+
+
+def _set_param(type_parameter, key, **kwargs):
+    '''
+    Update a subset of the parameters for a type key.
+    HOOMD >= 3 requires assigning the complete parameter dictionary.
+    '''
+    values = dict(type_parameter[key])
+    values.update(kwargs)
+    type_parameter[key] = values
+
+
+def _type_pairs(types):
+    '''
+    All unique type pairs (HOOMD >= 7 no longer accepts lists of types in pair keys)
+    '''
+    return list(itertools.combinations_with_replacement(types, 2))
+
+
+def _contains(objects, obj):
+    '''
+    Identity based membership test (HOOMD objects define value based equality)
+    '''
+    return any(item is obj for item in objects)
 
 
 class Simulation:
@@ -77,7 +122,37 @@ class Simulation:
 
         # Analyzer variables
         self.logger                  = None
+        self.log_file                = None
+        self.thermo                  = None
         self.imd                     = None
+
+        # HOOMD objects
+        self.device                  = None
+        self.simulation              = None
+        self.system                  = None
+        self.rand_seed               = 42
+
+        # Active integrator, forces and constraints
+        self.integrator              = None
+        self.forces                  = []
+        self.constraints             = []
+        self.rigid_constraint        = None
+        self.integrate_rotational_dof = False
+
+        # Topology added with create_* methods {kind: {source: {particle_ids: type}}}
+        self.topology                = {'bonds': {}, 'angles': {}, 'dihedrals': {}, 'pairs': {}}
+
+        # Walls
+        self.walls                   = []
+        self.wall_params             = None
+        self.wall_force_gauss        = None
+
+        # GSD writers
+        self.gsd_dump_period         = None
+        self.restart_dump            = None
+        self.movie_dump              = None
+        self.movie_filename          = None
+        self.backup_filename         = None
 
         # Integrator parameters
         self.mode_standard           = None
@@ -113,82 +188,97 @@ class Simulation:
         '''
         Start VMD on command line with a start file
         '''
-        try:
-            self.vmd_pipe = subprocess.Popen(["vmd",
-                                              "-hoomd", self.init_xml_file,
-                                              "-e", self.init_vmd_file,
-                                              "&"])
-            if self.vmd_pipe.returncode is None:
-                print("Process is not terminated", file=sys.stderr)
-            elif self.vmd_pipe.returncode < 0:
-                print("Child was terminated by signal %d" % (-self.vmd_pipe.returncode), file=sys.stderr)
-            else:
-                print("Child returned %d" % (self.vmd_pipe.returncode), file=sys.stderr)
-        except OSError as e:
-            sys.exit("Execution failed: %s" % (e))
+        raise NotImplementedError('Realtime VMD visualization (IMD) was removed in HOOMD-blue 3. '
+                                  'Open the GSD trajectories in VMD (gsd-vmd plugin) or OVITO instead.')
 
     def kill_vmd(self):
         '''
         Kill VMD
         '''
-        self.vmd_pipe.kill()
+        if getattr(self, 'vmd_pipe', None) is not None:
+            self.vmd_pipe.kill()
 
     def set_wall_time(self, wall_time=0.5):
         '''
-        Set wall time
+        Set wall time in hours
         '''
+        global _WALLTIME_STOP
         current_seconds = datetime.datetime.timestamp(datetime.datetime.now())
-        os.environ['HOOMD_WALLTIME_STOP'] = "%f" % (current_seconds+wall_time*3600)
+        _WALLTIME_STOP = current_seconds + wall_time*3600
+
+    def check_wall_time(self):
+        '''
+        Raise WalltimeLimitReached if the wall time is exceeded
+        '''
+        if _WALLTIME_STOP is not None and datetime.datetime.timestamp(datetime.datetime.now()) > _WALLTIME_STOP:
+            raise WalltimeLimitReached('Wall time limit reached at timestep %d' % (self.simulation.timestep))
 
     def make_init_xml(self, init_xml_file):
         '''
         Write xml init for VMD IMD connection
         '''
-        # Set init xml file
-        self.init_xml_file = init_xml_file
-
-        # Write the init xml file
-        self.xml = deprecated.dump.xml(group=group.all(), filename=init_xml_file, vis=True)
+        raise NotImplementedError('HOOMD XML output was removed in HOOMD-blue 3. Use make_init_gsd instead.')
 
     def set_imd(self, imd_port=10000, imd_rate=1000, imd_period=1, imd_pause=False):
         '''
         Set IMD connection for realtime VMD visualization
         '''
-        # Save the port id
-        self.imd_port = imd_port
-
-        # Set imd connection
-        self.imd = analyze.imd(port=imd_port, rate=imd_rate, period=imd_period, pause=imd_pause)
+        raise NotImplementedError('IMD was removed in HOOMD-blue 3.')
 
     def enable_imd(self):
         '''
         Enable IMD analyzer
         '''
-        self.imd.enable()
+        raise NotImplementedError('IMD was removed in HOOMD-blue 3.')
 
     def disable_imd(self):
         '''
         Disable IMD analyzer
         '''
-        self.imd.disable()
+        raise NotImplementedError('IMD was removed in HOOMD-blue 3.')
 
     def set_logger(self, log_file=None, log_period=1000):
         '''
         Set log analyzer to store energies
         '''
-        self.logger = analyze.log(filename=log_file, quantities=['potential_energy'], period=log_period)
+        self.ensure_state()
+
+        # Potential energy compute
+        if self.thermo is None:
+            self.thermo = md.compute.ThermodynamicQuantities(filter=hoomd.filter.All())
+            self.simulation.operations.computes.append(self.thermo)
+
+        # Log the timestep and potential energy
+        logger = hoomd.logging.Logger(categories=['scalar'])
+        logger.add(self.simulation, quantities=['timestep'])
+        logger.add(self.thermo, quantities=['potential_energy'])
+
+        # Close the previous log file
+        self.disable_logger()
+        if self.log_file is not None and self.log_file is not sys.stdout:
+            self.log_file.close()
+
+        self.log_file = open(log_file, 'w') if log_file else sys.stdout
+        self.logger   = hoomd.write.Table(trigger=hoomd.trigger.Periodic(int(log_period)),
+                                          logger=logger, output=self.log_file)
+        self.enable_logger()
 
     def enable_logger(self):
         '''
         Enable logger
         '''
-        self.logger.enable()
+        if self.logger is not None and not _contains(self.simulation.operations.writers, self.logger):
+            self.simulation.operations.writers.append(self.logger)
 
     def disable_logger(self):
         '''
         Disable logger
         '''
-        self.logger.disable()
+        if self.logger is not None and _contains(self.simulation.operations.writers, self.logger):
+            self.simulation.operations.writers.remove(self.logger)
+
+        if self.log_file is not None:
+            self.log_file.flush()
 
     def scale_cuboid_box_adaptively(self, lj_box_scale=1.0, lj_buffer_distance=0.0):
         '''
@@ -225,7 +315,7 @@ class Simulation:
         '''
 
         # Get box volume
-        self.box_volume = self.system.box.get_volume()
+        self.box_volume = self.system.box.volume
 
         # Get particle volume
         self.particle_volume  = np.sum(4.0/3*np.pi*(0.5*np.array(self.particle_diameters))**3)
@@ -260,6 +350,40 @@ class Simulation:
             f.write('\n')
         f.close()
 
+    def ensure_state(self):
+        '''
+        Create the HOOMD state from the snapshot if it does not exist yet
+        '''
+        if self.system is None:
+            self.simulation.create_state_from_snapshot(self.snapshot)
+            self.system = self.simulation.state
+
+    def get_snapshot(self):
+        '''
+        Get the current system snapshot
+        '''
+        self.ensure_state()
+        return self.system.get_snapshot()
+
+    def modify_snapshot(self, modify_function):
+        '''
+        Apply modify_function to the system snapshot. Before the state is created, the
+        initialization snapshot is modified in place.
+        '''
+        if self.system is None:
+            modify_function(self.snapshot)
+        else:
+            snapshot = self.system.get_snapshot()
+            modify_function(snapshot)
+            self.system.set_snapshot(snapshot)
+
+    def set_box(self, Lx, Ly, Lz):
+        '''
+        Set an orthorhombic box. As in HOOMD 2, particle positions are not scaled.
+        '''
+        self.ensure_state()
+        self.system.set_box(hoomd.Box(Lx=Lx, Ly=Ly, Lz=Lz))
+
     def set_cuboid_box(self, L):
         '''
         Set cuboid box
@@ -269,15 +393,13 @@ class Simulation:
         if len(L) < 3:
             sys.exit('Requires 3 element array')
 
-        new_box = data.boxdim(Lx=L[0], Ly=L[1], Lz=L[2])
-        self.system.box = new_box
+        self.set_box(L[0], L[1], L[2])
 
     def set_cube_box(self, L):
         '''
         Set cube box
         '''
-        new_box = data.boxdim(Lx=L, Ly=L, Lz=L)
-        self.system.box = new_box
+        self.set_box(L, L, L)
 
     def get_dimensions(self):
         '''
@@ -295,7 +417,7 @@ class Simulation:
         '''
         Determine system dimensions in x,y,z
         '''
-        self.current_particle_positions = np.array([particle.position for particle in self.system.particles])
+        self.current_particle_positions = np.array(self.get_snapshot().particles.position)
 
         # Get the maximum dimensions
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
@@ -308,138 +430,164 @@ class Simulation:
         '''
         Set particle diameter
         '''
+        def assign_diameters(snapshot):
+            snapshot.particles.diameter[:] = self.particle_diameters[:snapshot.particles.N]
+
         # Fix diameters for visualization
-        for i in range(0, len(self.system.particles)):
-            self.system.particles[i].diameter = self.particle_diameters[i]
+        self.modify_snapshot(assign_diameters)
 
     def initialize_velocities(self, kT=1.0):
         '''
         Initialize particle velocities
         '''
+        def assign_velocities(snapshot):
+            for i in range(snapshot.particles.N):
 
-        # Fix diameters for visualization
-        for i in range(0, len(self.system.particles)):
+                # Get particle masses
+                mass = snapshot.particles.mass[i]
+                vel_mean = np.sqrt(2.0*kT/(3*mass))
+                vel_std  = np.sqrt(3.0*kT/mass)
 
-            # Get particle masses
-            mass = self.system.particles[i].mass
-            vel_mean = np.sqrt(2.0*kT/(3*mass))
-            vel_std  = np.sqrt(3.0*kT/mass)
+                # Velocity direction
+                vel_direction = 1.0
+                if np.random.random() < 0.5:
+                    vel_direction = -1.0
 
-            # Velocity direction
-            vel_direction = 1.0
-            if np.random.random() < 0.5:
-                vel_direction = -1.0
+                # Assign velocities
+                snapshot.particles.velocity[i] = vel_direction*np.random.normal(vel_mean, vel_std, 3)
 
-            # Assign velocities
-            self.system.particles[i].velocity = vel_direction*np.random.normal(vel_mean, vel_std, 3)
+        self.modify_snapshot(assign_velocities)
 
     def expand_box(self, scale=2.0):
         '''
         Expand box
         '''
-        old_Lx = self.system.box.Lx
-        old_Ly = self.system.box.Ly
-        old_Lz = self.system.box.Lz
+        old_box = self.system.box
 
-        new_box = data.boxdim(Lx=scale*old_Lx, Ly=scale*old_Ly, Lz=scale*old_Lz)
-        self.system.box = new_box
+        self.set_box(scale*old_box.Lx, scale*old_box.Ly, scale*old_box.Lz)
 
+        new_box = self.system.box
         misctools.color_print('New box dimensions are: %d-%d-%d nm' % (new_box.Lx, new_box.Ly, new_box.Lz))
 
     def expand_simulation(self, scale=2.0):
         '''
         Expand the simulation by scale
         '''
-        # 1. Expand particle positions
-        for particle in self.system.particles:
-            particle.position = np.array([scale, scale, 1])*np.array(particle.position)
+        self.ensure_state()
 
-        # 2. Update box size
+        # 1. Expand particle positions
+        def expand_positions(snapshot):
+            snapshot.particles.position[:] = np.array([scale, scale, 1])*np.array(snapshot.particles.position)
+
+        # 2. Update box size before moving the particles so that they stay inside the box
         self.expand_box(scale)
+        self.modify_snapshot(expand_positions)
 
     def create_wall_group(self):
         '''
         Create wall group
         '''
-        self.wallstructure        = md.wall.group()
+        self.walls = []
+        self.sync_walls()
+
+    def sync_walls(self):
+        '''
+        Rebuild the wall potential with the current wall list.
+
+        The wall potential is replaced instead of modifying its walls in place: emptying the wall
+        list of an attached wall potential and adding walls again crashes HOOMD-blue 7.2.2.
+        '''
+        if self.wall_params is None:
+            return
+
+        # Remove the previous wall potential
+        self.disable_force(self.wall_force_gauss)
+        self.wall_force_gauss = None
+
+        # A wall potential without walls exerts no force
+        if len(self.walls) == 0:
+            return
+
+        self.wall_force_gauss = md.external.wall.Gaussian(walls=list(self.walls))
+        self.wall_force_gauss.params[self.particle_types] = dict(self.wall_params)
+        self.enable_force(self.wall_force_gauss)
 
     def add_sphere_wall(self, radius=60):
         '''
         Add sphere wall
         '''
-        self.wallstructure.add_sphere(r=radius, origin=(0, 0, 0))
+        self.walls.insert(0, hoomd.wall.Sphere(radius=radius, origin=(0, 0, 0), inside=True))
+        self.sync_walls()
 
     def add_cube_wall(self, L):
         '''
         Add a cube wall
         '''
-        self.wallstructure.add_plane(origin=(0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-0.5*L, 0, 0), normal=(0, 0, 0), inside=True)
-
-        self.wallstructure.add_plane(origin=(0, 0.5*L, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -0.5*L, 0), normal=(0, 0, 0), inside=True)
-
-        self.wallstructure.add_plane(origin=(0, 0, 0.5*L), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -0.5*L), normal=(0, 0, 0), inside=True)
+        self.add_cuboid_wall(L, L, L)
 
     def add_cuboid_wall(self, Lx, Ly, Lz):
         '''
         Add a cuboid wall
+
+        The HOOMD 2 implementation added planes with a zero normal vector, (0, 0, 0). HOOMD
+        normalizes the normal, so these planes never produced a force. The behavior is kept
+        by not adding any planes.
         '''
-        self.wallstructure.add_plane(origin=(0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(-0.5*Lx, 0, 0), normal=(0, 0, 0), inside=True)
-
-        self.wallstructure.add_plane(origin=(0, 0.5*Ly, 0), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, -0.5*Ly, 0), normal=(0, 0, 0), inside=True)
-
-        self.wallstructure.add_plane(origin=(0, 0, 0.5*Lz), normal=(0, 0, 0), inside=True)
-        self.wallstructure.add_plane(origin=(0, 0, -0.5*Lz), normal=(0, 0, 0), inside=True)
+        misctools.color_print('Cuboid walls had zero normals in the HOOMD 2 version and exerted no force. '
+                              'They are not added.')
 
     def delete_sphere_wall(self):
         '''
         Delete the sphere wall
         '''
-        self.wallstructure.del_sphere(0)
+        del self.walls[0]
+        self.sync_walls()
 
     def set_sphere_wall(self, radius):
         '''
         Create a lj sphere wall
         '''
-        self.wallstructure.spheres[0].r = radius
+        self.walls[0] = hoomd.wall.Sphere(radius=radius, origin=(0, 0, 0), inside=True)
+        self.sync_walls()
 
     def set_wall_potential(self, r_cut=10, sigma=3.0, epsilon=1.0):
         '''
         Set wall potential
         '''
-        self.nl_wall          = md.nlist.cell()
-        self.wall_force_gauss = md.wall.gauss(self.wallstructure, r_cut=r_cut)
-        self.wall_force_gauss.force_coeff.set(self.particle_types, epsilon=1.0, sigma=3.0)
+        self.wall_params = dict(epsilon=epsilon, sigma=sigma, r_cut=r_cut, r_extrap=0.0)
+        self.sync_walls()
 
     def update_wall_potential(self, sigma=3.0, epsilon=1.0):
         '''
         Set wall potential
         '''
-
-        self.wall_force_gauss.force_coeff.set(self.particle_types, epsilon=1.0, sigma=3.0)
+        self.wall_params.update(epsilon=epsilon, sigma=sigma)
+        self.sync_walls()
 
     def disable_wall_potential(self):
         '''
         Disable wall potential
         '''
-        self.wall_force_gauss.disable()
+        self.disable_force(self.wall_force_gauss)
+        self.wall_force_gauss = None
+        self.wall_params      = None
 
     def set_distance_constraints(self):
         '''
         Create distance constraint potential
         '''
-        self.distance_constraints = md.constrain.distance()
-        self.distance_constraints.set_params(rel_tol=0.0001)
+        self.distance_constraints = md.constrain.Distance(tolerance=0.0001)
+        self.enable_distance_constraints()
 
     def enable_distance_constraints(self):
-        self.distance_constraints.enable()
+        if not _contains(self.constraints, self.distance_constraints):
+            self.constraints.append(self.distance_constraints)
+        self.sync_integrator()
 
     def disable_distance_constraints(self):
-        self.distance_constraints.disable()
+        if _contains(self.constraints, self.distance_constraints):
+            self.constraints.remove(self.distance_constraints)
+        self.sync_integrator()
 
     def read_distances(self):
         '''
@@ -448,18 +596,23 @@ class Simulation:
         # Initialize bond sdistances
         self.bond_distances = {}
 
-        for bond in self.system.bonds:
-            particle_id_a = bond.a
-            particle_id_b = bond.b
-            bond_type     = bond.type
+        # Get the current snapshot
+        snapshot  = self.get_snapshot()
+        positions = snapshot.particles.position
+        types     = snapshot.bonds.types
+
+        for (particle_id_a, particle_id_b), bond_typeid in zip(snapshot.bonds.group, snapshot.bonds.typeid):
+            particle_id_a = int(particle_id_a)
+            particle_id_b = int(particle_id_b)
+            bond_type     = types[bond_typeid]
 
             # Initialize the distance list for the bond type if necessary
             if bond_type not in self.bond_distances:
                 self.bond_distances[bond_type] = {}
 
             # Get particle positions and measure the distance
-            particle_pos_a = self.system.particles[particle_id_a].position
-            particle_pos_b = self.system.particles[particle_id_b].position
+            particle_pos_a = positions[particle_id_a]
+            particle_pos_b = positions[particle_id_b]
 
             distance_a_b = mathtools.eular_distance(particle_pos_a, particle_pos_b)
 
@@ -470,11 +623,13 @@ class Simulation:
         '''
         Get the distance between two particles
         '''
-        if(particle_id_a < len(self.system_particles) and
-           particle_id_b < len(self.system_particles)):
+        snapshot = self.get_snapshot()
 
-            particle_pos_a = self.system.particles[particle_id_a].position
-            particle_pos_b = self.system.particles[particle_id_b].position
+        if(particle_id_a < snapshot.particles.N and
+           particle_id_b < snapshot.particles.N):
+
+            particle_pos_a = snapshot.particles.position[particle_id_a]
+            particle_pos_b = snapshot.particles.position[particle_id_b]
 
             distance_a_b = mathtools.eular_distance(particle_pos_a, particle_pos_b)
 
@@ -486,12 +641,14 @@ class Simulation:
         '''
         Center the particles
         '''
-        self.current_particle_positions = np.array([particle.position for particle in self.system.particles])
+        self.current_particle_positions = np.array(self.get_snapshot().particles.position)
         self.current_center_mass        = np.mean(self.current_particle_positions, axis=0)
 
         # Update particle positions
-        for particle in self.system.particles:
-            particle.position = np.array(particle.position) - self.current_center_mass
+        def shift_positions(snapshot):
+            snapshot.particles.position[:] = np.array(snapshot.particles.position) - self.current_center_mass
+
+        self.modify_snapshot(shift_positions)
 
         # Get the maximum dimensions
         self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
@@ -501,7 +658,26 @@ class Simulation:
         '''
         Make init gsd file
         '''
-        dump.gsd(init_filename, period=None, overwrite=True, truncate=True, group=group.all())
+        self.ensure_state()
+        hoomd.write.GSD.write(state=self.system, filename=init_filename, filter=hoomd.filter.All(), mode='wb')
+
+    def write_current_frame(self, filename, append=False):
+        '''
+        Write the current state to a GSD file, appending a frame if append is True
+        '''
+        self.ensure_state()
+
+        if not append or not os.path.isfile(filename):
+            hoomd.write.GSD.write(state=self.system, filename=filename, filter=hoomd.filter.All(), mode='wb')
+            return
+
+        # GSD.write can only create files. Write a temporary file and append its frame.
+        temp_filename = filename + '.tmp'
+        hoomd.write.GSD.write(state=self.system, filename=temp_filename, filter=hoomd.filter.All(), mode='wb')
+        with gsd.hoomd.open(temp_filename, mode='r') as temp_trajectory:
+            with gsd.hoomd.open(filename, mode='a') as trajectory:
+                trajectory.append(temp_trajectory[0])
+        os.remove(temp_filename)
 
     def set_restart_gsd(self, gsd_file):
         '''
@@ -533,22 +709,33 @@ class Simulation:
         '''
         self.full_pdb_filename = pdb_file
 
+    def flush_gsd(self):
+        '''
+        Flush GSD writers so that the files can be read
+        '''
+        for writer in [self.restart_dump, self.movie_dump]:
+            if writer is not None and _contains(self.simulation.operations.writers, writer):
+                writer.flush()
+
     def save_backup_gsd(self, step_number):
         '''
         Save backup gsd
         '''
+        if self.movie_filename is None or self.backup_filename is None:
+            return 1
+
+        # Make sure the movie frames are written to disk
+        self.flush_gsd()
+
         if os.path.isfile(self.movie_filename):
             # Read movie trajectories
-            movie_trajectories = gsd.hoomd.open(self.movie_filename, mode='rb')
+            with gsd.hoomd.open(self.movie_filename, mode='r') as movie_trajectories:
+                if len(movie_trajectories) == 0:
+                    return 1
 
-            # Open backup file for write
-            if os.path.isfile(self.backup_filename):
-                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='rb+')
-            else:
-                backup_trajectories = gsd.hoomd.open(self.backup_filename, mode='wb')
-
-            # Append the backup file
-            backup_trajectories.append(movie_trajectories[-1])
+                # Append the last movie frame to the backup file
+                with gsd.hoomd.open(self.backup_filename, mode='a') as backup_trajectories:
+                    backup_trajectories.append(movie_trajectories[-1])
 
         return 1
 
@@ -582,8 +769,7 @@ class Simulation:
         Set box dimenstions
         '''
 
-        new_box = data.boxdim(Lx=new_Lx, Ly=new_Ly, Lz=new_Lz)
-        self.system.box = new_box
+        self.set_box(new_Lx, new_Ly, new_Lz)
 
         misctools.color_print('Box dimensions are: %d-%d-%d nm' % (new_Lx, new_Ly, new_Lz))
 
@@ -591,35 +777,47 @@ class Simulation:
         '''
         Initialize relaxation protocol
         '''
-        # CPU/GPU Mode
-        sim_mode = "--mode=gpu --gpu=%d" % (gpu_id)
-        if force_cpu:
-            sim_mode = "--mode=cpu"
+        global _DEVICE
 
-        # Verbose level
-        sim_verbose = "--notice-level=%d" % (verbose_level)
-
-        # Verbose output
-        sim_message = ""
+        # Verbose level and output
+        notice_level   = verbose_level
+        message_file   = None
         if verbose_level == 0:
-            sim_verbose = "--notice-level=%d" % (1)
-            sim_message = "--msg-file=%s" % (verbose_output)
+            notice_level = 1
+            message_file = verbose_output
 
-        # Final parameter list
-        sim_init = sim_mode + ' ' + sim_verbose + ' ' + sim_message + ' ' + '--gpu_error_checking'
-        context.initialize(sim_init)
+        # Fall back to the CPU when HOOMD is built without GPU support
+        if not force_cpu and not hoomd.version.gpu_enabled:
+            misctools.color_print('HOOMD-blue is built without GPU support. Running on the CPU.')
+            force_cpu = True
+
+        # CPU/GPU Mode
+        if force_cpu:
+            _DEVICE = hoomd.device.CPU(notice_level=notice_level, message_filename=message_file)
+        else:
+            _DEVICE = hoomd.device.GPU(gpu_id=gpu_id, notice_level=notice_level, message_filename=message_file)
+            _DEVICE.gpu_error_checking = True
+
+        self.device = _DEVICE
+        self.set_new_simulation_context()
 
     def reinitialize_relax_md(self):
         '''
         Reinitialize relaxation protocol
         '''
-        context.initialize()
+        if _DEVICE is None:
+            sys.exit('initialize_relax_md must be called before reinitialize_relax_md')
+
+        self.device = _DEVICE
+        self.set_new_simulation_context()
 
     def set_new_simulation_context(self):
         '''
         Set new simulation context
         '''
-        context.SimulationContext()
+        self.simulation = hoomd.Simulation(device=self.device, seed=self.rand_seed)
+        self.system     = None
+        self.integrator = None
 
     def take_snapshot(self):
         '''
@@ -629,7 +827,7 @@ class Simulation:
         self.previous_snapshot = self.final_snapshot
 
         # Take the new snapshot
-        self.final_snapshot = self.system.take_snapshot()
+        self.final_snapshot = self.get_snapshot()
 
     def calculate_rmsd(self, tolerance=0.1):
         '''
@@ -654,54 +852,165 @@ class Simulation:
         else:
             return mathtools.INFINITY
 
+    def add_topology(self, kind, source, entries):
+        '''
+        Add bonds, angles, dihedrals or pairs to the system.
+
+        Entries are stored per source and the complete topology is rewritten, so calling a
+        create_* method again (e.g. after restarting from a GSD file that already contains
+        the topology) does not duplicate entries.
+        '''
+        self.topology[kind][source] = dict(entries)
+
+        # Combine all the sources
+        items = [item for source_entries in self.topology[kind].values() for item in source_entries.items()]
+
+        def write_topology(snapshot):
+            group    = getattr(snapshot, kind)
+            type_ids = {name: i for i, name in enumerate(group.types)}
+
+            group.N = len(items)
+            if len(items) > 0:
+                group.group[:]  = [particle_ids for particle_ids, _ in items]
+                group.typeid[:] = [type_ids[topology_type] for _, topology_type in items]
+
+        self.modify_snapshot(write_topology)
+
     def create_harmonic_bonds(self):
         '''
         Create interbody bonds
         '''
-
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.harmonic_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+        self.add_topology('bonds', 'harmonic', self.harmonic_bonds)
 
     def create_harmonic_angles(self):
         '''
         Create harmonic angles
         '''
-
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.harmonic_angles.items():
-            particle_id_1, particle_id_2, particle_id_3 = particle_ids
-            self.system.angles.add(bond_type, particle_id_1, particle_id_2, particle_id_3)
+        self.add_topology('angles', 'harmonic', self.harmonic_angles)
 
     def create_harmonic_dihedrals(self):
         '''
         #Create harmonic angles
         '''
+        self.add_topology('dihedrals', 'harmonic', self.harmonic_dihedrals)
 
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.harmonic_dihedrals.items():
-            particle_id_1, particle_id_2, particle_id_3, particle_id_4 = particle_ids
-            self.system.dihedrals.add(bond_type, particle_id_1, particle_id_2, particle_id_3, particle_id_4)
+    def enable_force(self, force):
+        '''
+        Add a force to the active force list
+        '''
+        if force is not None and not _contains(self.forces, force):
+            self.forces.append(force)
+        self.sync_integrator()
+
+    def disable_force(self, force):
+        '''
+        Remove a force from the active force list
+        '''
+        if force is not None and _contains(self.forces, force):
+            self.forces.remove(force)
+        self.sync_integrator()
+
+    def sync_integrator(self):
+        '''
+        Copy the active forces and constraints to the active integrator
+        '''
+        if self.integrator is None:
+            return
+
+        if [id(force) for force in self.integrator.forces] != [id(force) for force in self.forces]:
+            self.integrator.forces.clear()
+            self.integrator.forces.extend(self.forces)
+
+        if [id(c) for c in self.integrator.constraints] != [id(c) for c in self.constraints]:
+            self.integrator.constraints.clear()
+            self.integrator.constraints.extend(self.constraints)
+
+    def activate_integrator(self, integrator, method):
+        '''
+        Make integrator the active integrator with a single integration method.
+        Replaces enabling/disabling integration methods in HOOMD 2.
+        '''
+        # Release the forces, constraints and methods of the previous integrator
+        if self.integrator is not None and self.integrator is not integrator:
+            self.integrator.forces.clear()
+            self.integrator.constraints.clear()
+            self.integrator.methods.clear()
+            if self.integrator.rigid is not None:
+                self.integrator.rigid = None
+
+        # Set the integration method
+        if [id(m) for m in integrator.methods] != [id(method)]:
+            integrator.methods.clear()
+            integrator.methods.append(method)
+
+        # Set rigid body constraint
+        if integrator.rigid is not self.rigid_constraint:
+            integrator.rigid = self.rigid_constraint
+
+        self.integrator = integrator
+        self.sync_integrator()
+
+        if self.simulation.operations.integrator is not integrator:
+            self.simulation.operations.integrator = integrator
+
+    def minimizer_energy(self):
+        '''
+        Energy of the FIRE minimizer (NaN if it has not run yet, e.g. when restarting)
+        '''
+        try:
+            return self.mode_minimize_fire.energy
+        except hoomd.error.DataAccessError:
+            return float('nan')
+
+    def standard_integrator(self, time_step):
+        '''
+        Get the standard integrator with the time step (replaces md.integrate.mode_standard)
+        '''
+        if self.mode_standard is None:
+            self.mode_standard = md.Integrator(dt=time_step,
+                                               integrate_rotational_dof=self.integrate_rotational_dof)
+        else:
+            self.mode_standard.dt = time_step
+
+        return self.mode_standard
+
+    def run_steps(self, num_steps):
+        '''
+        Run num_steps steps in chunks of gsd_dump_period, saving the backup GSD at the end of each
+        chunk and checking the wall time. Replaces the callback arguments of HOOMD 2 run().
+        '''
+        self.ensure_state()
+        self.sync_integrator()
+
+        num_steps = int(num_steps)
+        period    = int(self.gsd_dump_period) if self.gsd_dump_period else num_steps
+
+        while num_steps > 0:
+            # Run up to the next multiple of the callback period
+            chunk_steps = min(period - self.simulation.timestep % period, num_steps)
+            self.simulation.run(chunk_steps)
+            num_steps -= chunk_steps
+
+            # Callback
+            if self.simulation.timestep % period == 0:
+                self.save_backup_gsd(self.simulation.timestep)
+
+            # Check wall time
+            self.check_wall_time()
 
     def run(self, num_steps=1e5):
-        limit_steps  = int(num_steps/10)
-
-        run(num_steps, limit_multiple=limit_steps, callback_period=int(self.gsd_dump_period),
-            callback=self.save_backup_gsd)
+        self.run_steps(num_steps)
 
     def run_upto(self, num_steps=1e5):
-        limit_steps  = int(num_steps/10)
-
-        run_upto(num_steps, limit_multiple=limit_steps, callback_period=int(self.gsd_dump_period),
-                 callback=self.save_backup_gsd)
+        self.ensure_state()
+        self.run_steps(int(num_steps) - self.simulation.timestep)
 
     def read_gsd(self):
         '''
         Read gsd file
         '''
-        self.trajectory     = gsd.hoomd.open(self.gsd_filename, 'rb')
-        self.final_snapshot = self.trajectory[-1]
+        with gsd.hoomd.open(self.gsd_filename, 'r') as trajectory:
+            self.final_snapshot = trajectory[-1]
 
     def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
@@ -711,25 +1020,22 @@ class Simulation:
         if nve_steps > 0:
             self.num_steps += nve_steps
 
-            self.nve.enable()
+            self.activate_integrator(self.mode_minimize_fire, self.nve)
             self.run_upto(self.num_steps)
-            self.nve.disable()
 
         # 2. Use nvt integrator
         if nvt_steps > 0:
             self.num_steps += nvt_steps
 
-            self.nvt.enable()
+            self.activate_integrator(self.mode_standard, self.nvt)
             self.run_upto(self.num_steps)
-            self.nvt.disable()
 
         # 3. Use langevin integrator
         if langevin_steps > 0:
             self.num_steps += langevin_steps
 
-            self.langevin.enable()
+            self.activate_integrator(self.mode_standard, self.langevin)
             self.run_upto(self.num_steps)
-            self.langevin.disable()
 
     def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0):
         '''
@@ -737,94 +1043,93 @@ class Simulation:
         '''
         # 1. Use nve integrator
         if nve_steps:
-            self.nve.enable()
+            self.activate_integrator(self.mode_minimize_fire, self.nve)
             self.run(nve_steps)
-            self.nve.disable()
 
         # 2. Use nvt integrator
         if nvt_steps:
-            self.nvt.enable()
+            self.activate_integrator(self.mode_standard, self.nvt)
             self.run(nvt_steps)
-            self.nvt.disable()
 
         # 3. Use langevin integrator
         if langevin_steps:
-
-            self.langevin.enable()
+            self.activate_integrator(self.mode_standard, self.langevin)
             self.run(langevin_steps)
-            self.langevin.disable()
 
     def create_dummy_bonds(self):
         '''
         Create dummy bonds
         '''
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.dummy_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+        self.add_topology('bonds', 'dummy', self.dummy_bonds)
 
     def create_special_pair_bonds(self):
         '''
         Create dummy bonds
         '''
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.special_pair_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.pairs.add(bond_type, particle_id_1, particle_id_2)
+        self.add_topology('pairs', 'special', self.special_pair_bonds)
 
     def create_special_harmonic_bonds(self):
         '''
         Create dummy bonds
         '''
-        # Nucleotide number offset
-        for particle_ids, bond_type in self.special_harmonic_bonds.items():
-            particle_id_1, particle_id_2 = particle_ids
-            self.system.bonds.add(bond_type, particle_id_1, particle_id_2)
+        self.add_topology('bonds', 'special_harmonic', self.special_harmonic_bonds)
 
     def dump_settings(self, save_period=1e4, overwrite_movie=False):
         '''
         Dump settings
         '''
+        self.ensure_state()
+
         # Save dump period
         self.gsd_dump_period = save_period
 
+        # Remove the previous writers
+        for writer in [self.restart_dump, self.movie_dump]:
+            if writer is not None and _contains(self.simulation.operations.writers, writer):
+                self.simulation.operations.writers.remove(writer)
+
+        # HOOMD 2 wrote the current frame when the dump was created. HOOMD >= 3 writers only
+        # write on later trigger steps, so write the current frame explicitly.
+        self.write_current_frame(self.restart_filename, append=False)
+        self.write_current_frame(self.movie_filename, append=not overwrite_movie)
+
         # Restart dump
-        self.restart_dump = dump.gsd(self.restart_filename,
-                                     period=save_period,
-                                     group=group.all(),
-                                     truncate=True)
+        self.restart_dump = hoomd.write.GSD(trigger=hoomd.trigger.Periodic(int(save_period)),
+                                            filename=self.restart_filename,
+                                            filter=hoomd.filter.All(),
+                                            mode='ab',
+                                            truncate=True)
         # Movie dump
-        self.movie_dump   = dump.gsd(self.movie_filename,
-                                     period=save_period,
-                                     group=group.all(),
-                                     overwrite=overwrite_movie)
+        self.movie_dump   = hoomd.write.GSD(trigger=hoomd.trigger.Periodic(int(save_period)),
+                                            filename=self.movie_filename,
+                                            filter=hoomd.filter.All(),
+                                            mode='ab')
+
+        self.simulation.operations.writers.append(self.restart_dump)
+        self.simulation.operations.writers.append(self.movie_dump)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
 
         # Get all particles
-        if self.nvt is None:
-            self.nvt = md.integrate.nvt(group=group.all(), kT=kT, tau=1.0)
-
-        self.nvt.disable()
+        self.nvt = md.methods.ConstantVolume(filter=hoomd.filter.All(),
+                                             thermostat=md.methods.thermostats.MTTK(kT=kT, tau=1.0))
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
+        self.simulation.seed = rand_seed
 
         # Get all the particles
-        if self.langevin is None:
-            self.langevin = md.integrate.langevin(group=group.all(), kT=kT, seed=rand_seed)
-
-        self.langevin.disable()
+        self.langevin = md.methods.Langevin(filter=hoomd.filter.All(), kT=kT)
 
     def set_nve_simulation_settings(self, time_step=0.001):
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
+        self.mode_minimize_fire = md.minimize.FIRE(dt=time_step, force_tol=1e-1, angmom_tol=1e-1, energy_tol=1e-6,
+                                                   integrate_rotational_dof=self.integrate_rotational_dof)
 
         # Set the integrator
-        if self.nve is None:
-            self.nve = md.integrate.nve(group=group.all())
+        self.nve = md.methods.ConstantVolume(filter=hoomd.filter.All())
 
 
 class RigidBodySimulation(Simulation):
@@ -835,6 +1140,9 @@ class RigidBodySimulation(Simulation):
     def __init__(self):
         # Initialize the parent simulation class
         super().__init__()
+
+        # Rigid bodies require integration of the rotational degrees of freedom
+        self.integrate_rotational_dof = True
 
         # Keep the default simulation parameters
         self.sim_params = {'interbody': {'k': 100, 'r0': 0.68},
@@ -906,14 +1214,13 @@ class RigidBodySimulation(Simulation):
         '''
         Catch the simulation error and guide user appropriately
         '''
-        message = err.args[0]
-        if message == 'Error computing cell list':
+        message = str(err.args[0]) if err.args else str(err)
+        if 'Error computing cell list' in message:
             misctools.color_print('RB LJ box size is too small. Increase RB lj box size (e.g. -rbljs 2.0)')
-        elif message == 'CUDA Error':
+        elif 'CUDA Error' in message or 'out of memory' in message:
             misctools.color_print('RB LJ box size is too big. Decrease RB lj box size (e.g. -rbljs 1.1)')
-        elif message == 'scan failed to get memory buffer':
-            misctools.color_print('Hoomd is built against CUDA version 9.x.' +
-                                  ' In order not to see this error, compile hoomd againds CUDA version 8.0')
+        else:
+            misctools.color_print('RB simulation error: %s' % (message))
 
     def minimize(self, time_step=0.001, nve_steps=1e6, rmsd_tol=1.0):
         '''
@@ -922,16 +1229,13 @@ class RigidBodySimulation(Simulation):
         # Simulation times
         simulation_times = self.partition_simulation_times(nve_steps, self.unit_steps)
 
-        # 2. Set the minimizer
+        # 2. Set the minimizer (a new FIRE minimizer starts from a reset state)
         self.set_nve_simulation_settings(time_step=time_step)
-
-        # 3. Reset minimizer
-        self.mode_minimize_fire.reset()
 
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
+                if self.mode_minimize_fire.converged or self.rmsd <= rmsd_tol:
                     misctools.color_print('RB STEP: MINIMIZE CONVERGED')
 
                     # Reset rmsd
@@ -950,7 +1254,7 @@ class RigidBodySimulation(Simulation):
                     misctools.color_print('MINIMIZE RMSD: %.2f nm' % (self.rmsd), background_color='on_blue')
 
                 # Get energy
-                potential_energy = self.mode_minimize_fire.get_energy()
+                potential_energy = self.minimizer_energy()
                 misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
 
         except RuntimeError as err:
@@ -963,7 +1267,7 @@ class RigidBodySimulation(Simulation):
         '''
 
         # Get box volume
-        self.box_volume = self.system.box.get_volume()
+        self.box_volume = self.system.box.volume
 
         # Get particle volume
         self.particle_volume  = np.sum(4.0/3*np.pi *
@@ -1479,8 +1783,10 @@ class RigidBodySimulation(Simulation):
         Init from gsd file
         '''
 
-        # Init system from gsd
-        self.system = init.read_gsd(filename=init_file, restart=restart_file)
+        # Init system from gsd (restart file if it exists)
+        gsd_file = restart_file if os.path.isfile(restart_file) else init_file
+        self.simulation.create_state_from_gsd(filename=gsd_file)
+        self.system = self.simulation.state
 
         # Update particle positions
         self.origami.update_from_RB_simulation(restart_file)
@@ -1498,17 +1804,18 @@ class RigidBodySimulation(Simulation):
         self.expansion_factor = expansion_factor
 
         # Make a snapshat from rigid body particle centers
-        self.snapshot = data.make_snapshot(N=self.num_particles,
-                                           box=data.boxdim(Lx=math.ceil(self.expansion_factor*self.Lx),
-                                                           Ly=math.ceil(self.expansion_factor*self.Ly),
-                                                           Lz=math.ceil(self.expansion_factor*self.Lz)),
-                                           particle_types=self.particle_types,
-                                           bond_types=['interbody', 'dummy-rb', 'dummy-ss', 'p-b',
-                                                       'rb-rb-harmonic', 'rb-ss-harmonic', 'ss-ss-harmonic'],
-                                           pair_types=['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair'],
-                                           angle_types=[],
-                                           dihedral_types=[]
-                                           )
+        self.snapshot = hoomd.Snapshot()
+        self.snapshot.configuration.box = [math.ceil(self.expansion_factor*self.Lx),
+                                           math.ceil(self.expansion_factor*self.Ly),
+                                           math.ceil(self.expansion_factor*self.Lz),
+                                           0, 0, 0]
+        self.snapshot.particles.N         = self.num_particles
+        self.snapshot.particles.types     = self.particle_types
+        self.snapshot.bonds.types         = ['interbody', 'dummy-rb', 'dummy-ss', 'p-b',
+                                             'rb-rb-harmonic', 'rb-ss-harmonic', 'ss-ss-harmonic']
+        self.snapshot.pairs.types         = ['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair']
+        self.snapshot.angles.types        = []
+        self.snapshot.dihedrals.types     = []
 
     def initialize_particles(self):
         '''
@@ -1527,8 +1834,8 @@ class RigidBodySimulation(Simulation):
         # Assign charges
         self.snapshot.particles.charge[:]     = self.particle_charges
 
-        # Read the snapshot
-        self.system = init.read_snapshot(self.snapshot)
+        # The state is created from the snapshot when it is first needed (see ensure_state)
+        self.system = None
 
     def assign_soft_bodies(self):
         '''
@@ -1539,7 +1846,7 @@ class RigidBodySimulation(Simulation):
     def create_rigid_bodies(self):
 
         # Create rigid particles
-        self.rigid = md.constrain.rigid()
+        self.rigid_constraint = md.constrain.Rigid()
 
         for rigid_body in self.rigid_bodies:
 
@@ -1547,16 +1854,19 @@ class RigidBodySimulation(Simulation):
             rigid_body_type = rigid_body.sim_rigid_body_type
 
             # Subtract rigid body center of mass from every particle position
-            particle_positions = [particle_position-rigid_body.center_mass
+            particle_positions = [tuple(particle_position-rigid_body.center_mass)
                                   for particle_position in rigid_body.sim_particle_positions]
 
             # Set rigid body parameters
-            self.rigid.set_param(rigid_body_type,
-                                 types=rigid_body.sim_particle_types,
-                                 positions=particle_positions)
+            self.rigid_constraint.body[rigid_body_type] = {
+                'constituent_types': rigid_body.sim_particle_types,
+                'positions': particle_positions,
+                'orientations': [(1.0, 0.0, 0.0, 0.0)]*len(particle_positions)}
 
-        # Create rigid bodies
-        self.rigid.create_bodies()
+        # Create rigid bodies. The constituent particles are appended after the existing
+        # particles in the order of the rigid body centers, as in HOOMD 2.
+        self.ensure_state()
+        self.rigid_constraint.create_bodies(self.system)
 
     def set_dummy_bonds(self, bond_name='dummy-rb', spring_constant=100, r0_constant=50):
         '''
@@ -1564,7 +1874,7 @@ class RigidBodySimulation(Simulation):
         '''
         self.dummy_spring_constant = spring_constant
         self.dummy_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.params[bond_name] = dict(k=spring_constant, r0=r0_constant)
 
     def set_special_harmonic_bonds(self, bond_name='rb-rb-harmonic', spring_constant=100, r0_constant=50):
         '''
@@ -1572,18 +1882,24 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_spring_constant = spring_constant
         self.special_r0_constant     = r0_constant
-        self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant, r0=r0_constant)
+        self.harmonic_bond.params[bond_name] = dict(k=spring_constant, r0=r0_constant)
 
     def set_special_pair_bonds(self, epsilon=1.0, sigma=50.0):
         '''
         Create special bonds
+
+        HOOMD 2 used alpha=0 (purely repulsive 4*epsilon*(sigma/r)^12 term). HOOMD >= 3 removed
+        alpha; with r_cut=sigma the LJ potential is still purely repulsive.
         '''
         self.special_lj_sigma   = sigma
         self.special_lj_epsilon = epsilon
-        self.special_lj         = md.special_pair.lj(name="special_lj")
-        self.special_lj.pair_coeff.set('rb-rb-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
-        self.special_lj.pair_coeff.set('rb-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
-        self.special_lj.pair_coeff.set('ss-ss-pair', alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+
+        self.disable_force(getattr(self, 'special_lj', None))
+        self.special_lj         = md.special_pair.LJ()
+        for pair_name in ['rb-rb-pair', 'rb-ss-pair', 'ss-ss-pair']:
+            self.special_lj.params[pair_name] = dict(sigma=sigma, epsilon=epsilon)
+            self.special_lj.r_cut[pair_name]  = sigma
+        self.enable_force(self.special_lj)
 
     def update_special_pair_bonds(self, pair_name='rb-rb-pair', epsilon=1.0, sigma=50.0):
         '''
@@ -1591,53 +1907,55 @@ class RigidBodySimulation(Simulation):
         '''
         self.special_lj_sigma   = sigma
         self.special_lj_epsilon = epsilon
-        self.special_lj.pair_coeff.set(pair_name, alpha=0.0, r_cut=sigma, sigma=sigma, epsilon=epsilon)
+        self.special_lj.params[pair_name] = dict(sigma=sigma, epsilon=epsilon)
+        self.special_lj.r_cut[pair_name]  = sigma
 
     def disable_special_pair_bonds(self):
         '''
         Disable special bonds
         '''
-        self.special_lj.disable()
+        self.disable_force(self.special_lj)
 
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond                 = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.disable_force(getattr(self, 'harmonic_bond', None))
+        self.harmonic_bond                 = md.bond.Harmonic()
+        self.harmonic_bond.params['interbody'] = dict(k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.params['p-b']       = dict(k=rigid_spring_constant, r0=1.0)
+        self.enable_force(self.harmonic_bond)
 
     def params_to_harmonic_bonds(self):
         '''
         Update harmonic bond parameters from the sim params dictionary
         '''
-        self.harmonic_bond.bond_coeff.set('interbody', k=self.sim_params['interbody']['k'],
-                                          r0=self.sim_params['interbody']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
-                                          r0=self.sim_params['p-b']['r0'])
+        self.harmonic_bond.params['interbody'] = dict(k=self.sim_params['interbody']['k'],
+                                                      r0=self.sim_params['interbody']['r0'])
+        self.harmonic_bond.params['p-b']       = dict(k=self.sim_params['p-b']['k'],
+                                                      r0=self.sim_params['p-b']['r0'])
 
     def update_harmonic_bond(self, bond_name, spring_constant=None, spring_distance=None):
         '''
         Update single harmonic bond
         '''
         if spring_constant is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+            _set_param(self.harmonic_bond.params, bond_name, k=spring_constant)
 
         if spring_distance is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
+            _set_param(self.harmonic_bond.params, bond_name, r0=spring_distance)
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=100.0):
         '''
         Update harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('interbody', k=soft_spring_constant, r0=0.68)
-        self.harmonic_bond.bond_coeff.set('p-b', k=rigid_spring_constant, r0=1.0)
+        self.harmonic_bond.params['interbody'] = dict(k=soft_spring_constant, r0=0.68)
+        self.harmonic_bond.params['p-b']       = dict(k=rigid_spring_constant, r0=1.0)
 
-    def set_lj_potentials(self, sigma=1.0, epsilon=1.0):
+    def make_neighbor_list(self):
         '''
-        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        Make a neighbor list based on particle density (HOOMD 2: stencil for dense, tree for sparse)
         '''
-
         # Get partcile density
         particle_density = self.get_particle_density()
 
@@ -1645,9 +1963,17 @@ class RigidBodySimulation(Simulation):
 
         # Set neighbor list
         if particle_density > self.density_cutoff:
-            self.nl_lj = md.nlist.stencil()
+            return md.nlist.Cell(buffer=NLIST_BUFFER, exclusions=NLIST_EXCLUSIONS)
         else:
-            self.nl_lj = md.nlist.tree()
+            return md.nlist.Tree(buffer=NLIST_BUFFER, exclusions=NLIST_EXCLUSIONS)
+
+    def set_lj_potentials(self, sigma=1.0, epsilon=1.0):
+        '''
+        Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
+        '''
+
+        # Set neighbor list
+        self.nl_lj = self.make_neighbor_list()
 
         # Save sigma value
         self.lj_sigma   = {'p-p': self.sim_params['lj-p-p']['r0'],
@@ -1662,31 +1988,34 @@ class RigidBodySimulation(Simulation):
         max_sigma = max(self.lj_sigma.values())
 
         # Prepare LJ potential
-        self.lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
-        self.lj_potential.set_params(mode='shift')
+        self.disable_force(getattr(self, 'lj_potential', None))
+        self.lj_potential = md.pair.LJ(nlist=self.nl_lj, default_r_cut=max_sigma*2.0**(1.0/6), mode='shift')
 
         # Make other interactions off
-        self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
+        for type_pair in _type_pairs(self.particle_types):
+            self.lj_potential.params[type_pair] = dict(epsilon=0.0, sigma=max_sigma)
+            self.lj_potential.r_cut[type_pair]  = 0
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
-                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-p'],
+                                                                    sigma=self.lj_sigma['p-p'])
+        self.lj_potential.r_cut[('phosphate', 'phosphate')]  = self.lj_sigma['p-p']*2.0**(1.0/6)
 
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
-                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-b'],
+                                                               sigma=self.lj_sigma['p-b'])
+        self.lj_potential.r_cut[('base', 'phosphate')]  = self.lj_sigma['p-b']*2.0**(1.0/6)
+
+        self.enable_force(self.lj_potential)
 
     def update_lj_potentials(self, sigma=1.0, epsilon=1.0):
         '''
         Update LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=epsilon, sigma=sigma)
+        self.lj_potential.r_cut[('phosphate', 'phosphate')]  = sigma*2.0**(1.0/6)
 
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=epsilon, sigma=sigma, r_cut=sigma*2.0**(1.0/6))
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=epsilon, sigma=sigma)
+        self.lj_potential.r_cut[('base', 'phosphate')]  = sigma*2.0**(1.0/6)
 
     def params_to_lj_potentials(self):
         '''
@@ -1702,118 +2031,98 @@ class RigidBodySimulation(Simulation):
                            'b-b': self.sim_params['lj-b-b']['k'],
                            'p-b': self.sim_params['lj-p-b']['k']}
 
-        self.lj_potential.pair_coeff.set('phosphate', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-p'], sigma=self.lj_sigma['p-p'],
-                                         r_cut=self.lj_sigma['p-p']*2.0**(1.0/6))
+        self.lj_potential.params[('phosphate', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-p'],
+                                                                    sigma=self.lj_sigma['p-p'])
+        self.lj_potential.r_cut[('phosphate', 'phosphate')]  = self.lj_sigma['p-p']*2.0**(1.0/6)
 
-        self.lj_potential.pair_coeff.set('base', 'phosphate',
-                                         epsilon=self.lj_epsilon['p-b'], sigma=self.lj_sigma['p-b'],
-                                         r_cut=self.lj_sigma['p-b']*2.0**(1.0/6))
+        self.lj_potential.params[('base', 'phosphate')] = dict(epsilon=self.lj_epsilon['p-b'],
+                                                               sigma=self.lj_sigma['p-b'])
+        self.lj_potential.r_cut[('base', 'phosphate')]  = self.lj_sigma['p-b']*2.0**(1.0/6)
 
     def set_gauss_potentials(self, sigma=3.0, epsilon=10.0):
 
-        # Get partcile density
-        particle_density = self.get_particle_density()
-
-        misctools.color_print('Particle density is %.2f' % (particle_density))
-
         # Set neighbor list
-        if particle_density > self.density_cutoff:
-            self.nl_gauss = md.nlist.stencil()
-        else:
-            self.nl_gauss = md.nlist.tree()
+        self.nl_gauss = self.make_neighbor_list()
 
         # Save sigma value
         self.gauss_sigma   = sigma
         self.gauss_epsilon = epsilon
 
-        # Prepare LJ potential
-        self.gauss_potential = md.pair.gauss(r_cut=3.0*sigma, nlist=self.nl_gauss)
-        self.gauss_potential.set_params(mode='xplor')
+        # Prepare Gaussian potential. HOOMD 2 set r_on to the global r_cut, which makes xplor
+        # smoothing equivalent to shifting. Keep the same r_on.
+        self.gauss_r_on = 3.0*sigma
+
+        self.disable_force(getattr(self, 'gauss_potential', None))
+        self.gauss_potential = md.pair.Gaussian(nlist=self.nl_gauss, default_r_cut=3.0*sigma,
+                                                default_r_on=self.gauss_r_on, mode='xplor')
 
         # Make other interactions off
-        self.gauss_potential.pair_coeff.set(self.particle_types, self.particle_types, epsilon=0.0, sigma=sigma, r_cut=0)
-        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
-        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        for type_pair in _type_pairs(self.particle_types):
+            self.gauss_potential.params[type_pair] = dict(epsilon=0.0, sigma=sigma)
+            self.gauss_potential.r_cut[type_pair]  = 0
+
+        self.update_gauss_potentials(sigma=sigma, epsilon=epsilon)
+
+        self.enable_force(self.gauss_potential)
 
     def update_gauss_potentials(self, sigma=3.0, epsilon=1000.0):
         '''
         Update gauss potentials
         '''
-        self.gauss_potential.pair_coeff.set('phosphate', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
-        self.gauss_potential.pair_coeff.set('base', 'phosphate', epsilon=epsilon, sigma=sigma, r_cut=3.0*sigma)
+        for type_pair in [('phosphate', 'phosphate'), ('base', 'phosphate')]:
+            self.gauss_potential.params[type_pair] = dict(epsilon=epsilon, sigma=sigma)
+            self.gauss_potential.r_cut[type_pair]  = 3.0*sigma
+            self.gauss_potential.r_on[type_pair]   = self.gauss_r_on
 
     def disable_gauss_potentials(self):
         '''
         Disable gauss potential
         '''
-        self.gauss_potential.disable()
+        self.disable_force(self.gauss_potential)
 
     def disable_lj_potentials(self):
         '''
         Disable lj potentials
         '''
-        self.lj_potential.disable()
+        self.disable_force(self.lj_potential)
+
+    def integration_filter(self):
+        '''
+        Rigid body centers and free particles except the dummy particle
+        '''
+        # Get the first rigid body
+        self.dummy_particle = hoomd.filter.Type(['dummy'])
+
+        # Get all the rigid body centers
+        self.rigid          = hoomd.filter.Rigid(flags=('center',))
+
+        # Get the non-rigid particle group
+        self.non_rigid      = hoomd.filter.SetDifference(hoomd.filter.Rigid(flags=('free',)), self.dummy_particle)
+
+        self.combined_group = hoomd.filter.Union(self.rigid, self.non_rigid)
+
+        return self.combined_group
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
 
-        # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
-
-        # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
-
-        # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
-
-        self.combined_group = group.union('combined_nvt', self.rigid, self.non_rigid)
-
-        if self.nvt is None:
-            self.nvt = md.integrate.nvt(group=self.combined_group, kT=kT, tau=1.0)
-
-        self.nvt.disable()
+        self.nvt = md.methods.ConstantVolume(filter=self.integration_filter(),
+                                             thermostat=md.methods.thermostats.MTTK(kT=kT, tau=1.0))
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, rand_seed=42):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
+        self.simulation.seed = rand_seed
 
-        # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
-
-        # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
-
-        # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
-
-        self.combined_group = group.union('combined_langevin', self.rigid, self.non_rigid)
-
-        if self.langevin is None:
-            self.langevin = md.integrate.langevin(group=self.combined_group, kT=kT, seed=rand_seed)
-
-        self.langevin.disable()
+        self.langevin = md.methods.Langevin(filter=self.integration_filter(), kT=kT)
 
     def set_nve_simulation_settings(self, time_step=0.0001):
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None, ftol=1e-1, Etol=1e-6)
-
-        # Get the first rigid body
-        self.dummy_particle = group.type(type='dummy')
-
-        # Get all the rigid body centers
-        self.rigid          = group.rigid_center()
-
-        # Get the non-rigid particle group
-        self.non_rigid      = group.difference('nonrigid', a=group.nonrigid(), b=self.dummy_particle)
-
-        self.combined_group = group.union('combined_nve', self.rigid, self.non_rigid)
+        self.mode_minimize_fire = md.minimize.FIRE(dt=time_step, force_tol=1e-1, angmom_tol=1e-1, energy_tol=1e-6,
+                                                   integrate_rotational_dof=self.integrate_rotational_dof)
 
         # Set the integrator
-        if self.nve is None:
-            self.nve = md.integrate.nve(group=self.combined_group)
-
-        self.nve.disable()
+        self.nve = md.methods.ConstantVolume(filter=self.integration_filter())
 
 
 class CG3BodySimulation(Simulation):
@@ -1906,6 +2215,9 @@ class CG3BodySimulation(Simulation):
         '''
         Update origami particle positions and export PDB
         '''
+        # Write buffered GSD frames to disk before reading the movie
+        self.flush_gsd()
+
         self.origami.update_from_CG3B_simulation(self.movie_filename)
         self.origami.update_CG3B_PDB_particles()
         self.origami.export_CG3B_PDB(self.cg3b_pdb_filename)
@@ -1925,11 +2237,8 @@ class CG3BodySimulation(Simulation):
         # Simulation times
         simulation_times = self.partition_simulation_times(int(nve_steps), self.unit_steps)
 
-        # Set the minimizer
+        # Set the minimizer (a new FIRE minimizer starts from a reset state)
         self.set_nve_simulation_settings(time_step=time_step, include_crossover=include_crossover)
-
-        # Reset the fire minimizer
-        self.mode_minimize_fire.reset()
 
         # Store the energies
         self.minimize_energies = []
@@ -1943,7 +2252,7 @@ class CG3BodySimulation(Simulation):
         try:
             for chunk_steps in simulation_times:
                 # Check if the minimization has converged
-                if self.mode_minimize_fire.has_converged() or self.rmsd <= rmsd_tol:
+                if self.mode_minimize_fire.converged or self.rmsd <= rmsd_tol:
                     misctools.color_print('CG3B STEP: MINIMIZE CONVERGED')
 
                     # Reset rmsd
@@ -1965,7 +2274,7 @@ class CG3BodySimulation(Simulation):
                 total_steps += chunk_steps
 
                 # Get energy
-                potential_energy = self.mode_minimize_fire.get_energy()
+                potential_energy = self.minimizer_energy()
                 misctools.color_print('TOTAL ENERGY: %e' % (potential_energy))
 
                 # Get dihedral energy
@@ -2037,14 +2346,13 @@ class CG3BodySimulation(Simulation):
         '''
         Catch the simulation error and guide user appropriately
         '''
-        message = err.args[0]
-        if message == 'Error computing cell list':
+        message = str(err.args[0]) if err.args else str(err)
+        if 'Error computing cell list' in message:
             misctools.color_print('CG LJ box size is too small. Increase CGlj box size (e.g. -cgljs 2.0)')
-        elif message == 'CUDA Error':
+        elif 'CUDA Error' in message or 'out of memory' in message:
             misctools.color_print('CG LJ box size is too big. Decrease CG lj box size (e.g. -cgljs 1.1)')
-        elif message == 'scan failed to get memory buffer':
-            misctools.color_print('Hoomd is built against CUDA version 9.x.' +
-                                  ' In order not to see this error, compile hoomd againds CUDA version 8.0')
+        else:
+            misctools.color_print('CG3B simulation error: %s' % (message))
 
     def update_sim_parameters(self, parameters):
         '''
@@ -2064,8 +2372,10 @@ class CG3BodySimulation(Simulation):
         Init from gsd file
         '''
 
-        # Init system from gsd
-        self.system = init.read_gsd(filename=init_file, restart=restart_file)
+        # Init system from gsd (restart file if it exists)
+        gsd_file = restart_file if os.path.isfile(restart_file) else init_file
+        self.simulation.create_state_from_gsd(filename=gsd_file)
+        self.system = self.simulation.state
 
         # Update particle positions
         self.origami.update_from_CG3B_simulation(restart_file)
@@ -2081,24 +2391,25 @@ class CG3BodySimulation(Simulation):
         self.expansion_factor = expansion_factor
 
         # Make a snapshat from rigid body particle centers
-        self.snapshot = data.make_snapshot(N=self.num_particles,
-                                           box=data.boxdim(Lx=math.ceil(self.expansion_factor*self.Lmax),
-                                                           Ly=math.ceil(self.expansion_factor*self.Lmax),
-                                                           Lz=math.ceil(self.expansion_factor*self.Lmax)),
-                                           particle_types=self.particle_types,
-                                           bond_types=['p-p-rigid-near', 'p-p-rigid-far',
-                                                       'p-p-soft-far', 'p-p-soft-near', 'p-p-cross', 
-                                                       'b-b-far', 'b-b-near', 'p-b', 'b-b-cross'],
-                                           angle_types=['axis-angle-near', 'b-b-p-angle-near',
-                                                        'axis-angle-near-nick', 'b-b-p-angle-near-nick',
-                                                        'axis-angle-far', 'b-b-p-angle-far',
-                                                        'axis-angle-far-nick', 'b-b-p-angle-far-nick',
-                                                        'p-b-p-angle', 
-                                                        'b-b-cross-angle', 'p-p-cross-angle'],
-                                           dihedral_types=['backbone-dihedral-near', 'backbone-dihedral-far',
-                                                           'backbone-dihedral-near-nick', 'backbone-dihedral-far-nick', 
-                                                           'b-b-cross-dihedral']
-                                           )
+        self.snapshot = hoomd.Snapshot()
+        self.snapshot.configuration.box = [math.ceil(self.expansion_factor*self.Lmax),
+                                           math.ceil(self.expansion_factor*self.Lmax),
+                                           math.ceil(self.expansion_factor*self.Lmax),
+                                           0, 0, 0]
+        self.snapshot.particles.N       = self.num_particles
+        self.snapshot.particles.types   = self.particle_types
+        self.snapshot.bonds.types       = ['p-p-rigid-near', 'p-p-rigid-far',
+                                           'p-p-soft-far', 'p-p-soft-near', 'p-p-cross',
+                                           'b-b-far', 'b-b-near', 'p-b', 'b-b-cross']
+        self.snapshot.angles.types      = ['axis-angle-near', 'b-b-p-angle-near',
+                                           'axis-angle-near-nick', 'b-b-p-angle-near-nick',
+                                           'axis-angle-far', 'b-b-p-angle-far',
+                                           'axis-angle-far-nick', 'b-b-p-angle-far-nick',
+                                           'p-b-p-angle',
+                                           'b-b-cross-angle', 'p-p-cross-angle']
+        self.snapshot.dihedrals.types   = ['backbone-dihedral-near', 'backbone-dihedral-far',
+                                           'backbone-dihedral-near-nick', 'backbone-dihedral-far-nick',
+                                           'b-b-cross-dihedral']
 
     def short_protocol(self, box_scale=1.2, buffer_distance=10.0,
                        simulation_steps=1e5, final_steps=1e7, dt=0.001):
@@ -2379,8 +2690,9 @@ class CG3BodySimulation(Simulation):
         # Assign charges
         self.snapshot.particles.charge[:]  = self.particle_charges
 
-        # Read the snapshot and create neighbor list
-        self.system = init.read_snapshot(self.snapshot)
+        # Read the snapshot
+        self.system = None
+        self.ensure_state()
 
     def turn_on_electrostatics(self):
         '''
@@ -2401,23 +2713,47 @@ class CG3BodySimulation(Simulation):
             self.update_lj_potentials('p-p-inter',  self.sim_params['el-p-p']['k'], r0)
             self.minimize(time_step=dt, nve_steps=simulation_steps, include_crossover=True)
 
+    def group_energy(self, force, group_filter):
+        '''
+        Sum of the per-particle energies of force over the particles in group_filter
+        (replaces force.get_energy(group) from HOOMD 2)
+        '''
+        try:
+            energies = force.energies
+        except hoomd.error.DataAccessError:
+            # The force has not been computed yet (e.g. when restarting)
+            return float('nan')
+
+        tags = group_filter(self.system)
+
+        return float(np.sum(energies[tags]))
+
     def get_lj_energy(self):
         '''
         Get lj energy
         '''
-        return self.lj_potential.get_energy(self.final_group)
+        return self.group_energy(self.lj_potential, self.final_group)
 
     def get_dihedral_energy(self):
         '''
         Get dihedral energy
         '''
-        return self.dtable.get_energy(self.final_group)
+        return self.group_energy(self.dtable, self.final_group)
+
+    def lj_type_pairs(self, lj_name):
+        '''
+        Type pairs of an lj-pair that exist in the system. HOOMD 2 ignored coefficients for
+        types that are not in the system (e.g. phosphate.-1.-1); HOOMD >= 3 raises an error.
+        '''
+        types = set(self.system.particle_types)
+        return [(type_a, type_b) for type_a, type_b in self.lj_map[lj_name]
+                if type_a in types and type_b in types]
 
     def set_lj_potentials(self):
         '''
         Set LJ potentials - For the hardwall, sigma is equivalent to diameter of the particle
         '''
-        self.nl_lj = md.nlist.tree()
+        self.nl_lj = md.nlist.Tree(buffer=NLIST_BUFFER, exclusions=NLIST_EXCLUSIONS)
 
         # Save sigma value
         self.lj_sigma   = {'p-p-intrin': self.sim_params['lj-p-p-intrin']['r0'],
@@ -2436,18 +2772,22 @@ class CG3BodySimulation(Simulation):
         max_sigma = max(self.lj_sigma.values())
 
         # Prepare LJ potential
-        self.lj_potential = md.pair.lj(r_cut=max_sigma*2.0**(1.0/6), nlist=self.nl_lj)
-        self.lj_potential.set_params(mode='shift')
+        self.disable_force(getattr(self, 'lj_potential', None))
+        self.lj_potential = md.pair.LJ(nlist=self.nl_lj, default_r_cut=max_sigma*2.0**(1.0/6), mode='shift')
 
         # Make all interactions off
-        self.lj_potential.pair_coeff.set(self.particle_types, self.particle_types,
-                                         epsilon=0.0, sigma=max_sigma, r_cut=0)
+        for type_pair in _type_pairs(self.particle_types):
+            self.lj_potential.params[type_pair] = dict(epsilon=0.0, sigma=max_sigma)
+            self.lj_potential.r_cut[type_pair]  = 0
+
         # Set LJ parameters for all pair types
         for lj_name in self.lj_map:
-            for type_a, type_b in self.lj_map[lj_name]:
-                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=self.lj_epsilon[lj_name],
-                                                 sigma=self.lj_sigma[lj_name],
-                                                 r_cut=self.lj_sigma[lj_name]*2.0**(1.0/6))
+            for type_a, type_b in self.lj_type_pairs(lj_name):
+                self.lj_potential.params[(type_a, type_b)] = dict(epsilon=self.lj_epsilon[lj_name],
+                                                                  sigma=self.lj_sigma[lj_name])
+                self.lj_potential.r_cut[(type_a, type_b)]  = self.lj_sigma[lj_name]*2.0**(1.0/6)
+
+        self.enable_force(self.lj_potential)
 
     def update_lj_potentials(self, lj_name, lj_epsilon, lj_sigma):
         '''
@@ -2455,27 +2795,19 @@ class CG3BodySimulation(Simulation):
         '''
         # Set LJ parameters for all pair types
         if lj_name in self.lj_map:
-            for type_a, type_b in self.lj_map[lj_name]:
-                self.lj_potential.pair_coeff.set(type_a, type_b, epsilon=lj_epsilon,
-                                                 sigma=lj_sigma,
-                                                 r_cut=lj_sigma*2.0**(1.0/6))
+            for type_a, type_b in self.lj_type_pairs(lj_name):
+                self.lj_potential.params[(type_a, type_b)] = dict(epsilon=lj_epsilon, sigma=lj_sigma)
+                self.lj_potential.r_cut[(type_a, type_b)]  = lj_sigma*2.0**(1.0/6)
 
     def set_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond = md.bond.harmonic()
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
-
-        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far',   k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
-
-        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
+        self.disable_force(getattr(self, 'harmonic_bond', None))
+        self.harmonic_bond = md.bond.Harmonic()
+        self.update_harmonic_bonds(rigid_spring_constant=rigid_spring_constant,
+                                   soft_spring_constant=soft_spring_constant)
+        self.enable_force(self.harmonic_bond)
 
     def disable_bb_potentials(self):
         '''
@@ -2498,376 +2830,339 @@ class CG3BodySimulation(Simulation):
         Update single harmonic bond
         '''
         if spring_constant is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, k=spring_constant)
+            _set_param(self.harmonic_bond.params, bond_name, k=spring_constant)
 
         if spring_distance is not None:
-            self.harmonic_bond.bond_coeff.set(bond_name, r0=spring_distance)
+            _set_param(self.harmonic_bond.params, bond_name, r0=spring_distance)
 
     def update_harmonic_bonds(self, rigid_spring_constant=1000.0, soft_spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=rigid_spring_constant, r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far',  k=rigid_spring_constant, r0=0.680)
+        bond_params = self.harmonic_bond.params
 
-        self.harmonic_bond.bond_coeff.set('p-p-cross',      k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far',   k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near',  k=soft_spring_constant,  r0=0.680)
-        self.harmonic_bond.bond_coeff.set('b-b-near',       k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('b-b-far',        k=rigid_spring_constant, r0=0.340)
-        self.harmonic_bond.bond_coeff.set('p-b',            k=rigid_spring_constant, r0=1.000)
+        bond_params['p-p-rigid-near'] = dict(k=rigid_spring_constant, r0=0.680)
+        bond_params['p-p-rigid-far']  = dict(k=rigid_spring_constant, r0=0.680)
 
-        self.harmonic_bond.bond_coeff.set('b-b-cross',      k=soft_spring_constant, r0=3.000)
+        bond_params['p-p-cross']      = dict(k=soft_spring_constant,  r0=0.680)
+        bond_params['p-p-soft-far']   = dict(k=soft_spring_constant,  r0=0.680)
+        bond_params['p-p-soft-near']  = dict(k=soft_spring_constant,  r0=0.680)
+        bond_params['b-b-near']       = dict(k=rigid_spring_constant, r0=0.340)
+        bond_params['b-b-far']        = dict(k=rigid_spring_constant, r0=0.340)
+        bond_params['p-b']            = dict(k=rigid_spring_constant, r0=1.000)
+
+        bond_params['b-b-cross']      = dict(k=soft_spring_constant, r0=3.000)
 
     def params_to_harmonic_bonds(self):
         '''
         Update harmonic bond parameters from the sim params dictionary
         '''
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-near', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
+        bond_params = self.harmonic_bond.params
+        sim_params  = self.sim_params
 
-        self.harmonic_bond.bond_coeff.set('p-p-cross', k=self.sim_params['p-p-cross']['k'],
-                                          r0=self.sim_params['p-p-cross']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-soft-near', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('b-b-near', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-b', k=self.sim_params['p-b']['k'],
-                                          r0=self.sim_params['p-b']['r0'])
+        bond_params['p-p-rigid-near'] = dict(k=sim_params['p-p-rigid']['k'], r0=sim_params['p-p-rigid']['r0'])
+        bond_params['p-p-rigid-far']  = dict(k=sim_params['p-p-rigid']['k'], r0=sim_params['p-p-rigid']['r0'])
 
-        self.harmonic_bond.bond_coeff.set('b-b-cross', k=self.sim_params['b-b-cross']['k'],
-                                          r0=self.sim_params['b-b-cross']['r0'])
+        bond_params['p-p-cross']      = dict(k=sim_params['p-p-cross']['k'], r0=sim_params['p-p-cross']['r0'])
+        bond_params['p-p-soft-far']   = dict(k=sim_params['p-p-soft']['k'],  r0=sim_params['p-p-soft']['r0'])
+        bond_params['p-p-soft-near']  = dict(k=sim_params['p-p-soft']['k'],  r0=sim_params['p-p-soft']['r0'])
+        bond_params['b-b-far']        = dict(k=sim_params['b-b']['k'],       r0=sim_params['b-b']['r0'])
+        bond_params['b-b-near']       = dict(k=sim_params['b-b']['k'],       r0=sim_params['b-b']['r0'])
+        bond_params['p-b']            = dict(k=sim_params['p-b']['k'],       r0=sim_params['p-b']['r0'])
+
+        bond_params['b-b-cross']      = dict(k=sim_params['b-b-cross']['k'], r0=sim_params['b-b-cross']['r0'])
 
     def set_harmonic_angles(self, spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_angle = md.angle.harmonic()
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=spring_constant, t0=0.5*np.pi)
-
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
+        self.disable_force(getattr(self, 'harmonic_angle', None))
+        self.harmonic_angle = md.angle.Harmonic()
+        self.update_harmonic_angles(spring_constant=spring_constant)
+        self.enable_force(self.harmonic_angle)
 
     def update_harmonic_angles(self, spring_constant=1000.0):
         '''
         Set harmonic bonds
         '''
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle',      k=spring_constant, t0=120*np.pi/180)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=spring_constant, t0=0.5*np.pi)
+        angle_params = self.harmonic_angle.params
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',   k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',   k=spring_constant, t0=np.pi)
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick',  k=spring_constant, t0=0.5*np.pi)
+        angle_params['p-b-p-angle']           = dict(k=spring_constant, t0=120*np.pi/180)
+        angle_params['axis-angle-near']       = dict(k=spring_constant, t0=np.pi)
+        angle_params['b-b-p-angle-near']      = dict(k=spring_constant, t0=0.5*np.pi)
+        angle_params['axis-angle-near-nick']  = dict(k=spring_constant, t0=np.pi)
+        angle_params['b-b-p-angle-near-nick'] = dict(k=spring_constant, t0=0.5*np.pi)
 
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle',  k=spring_constant, t0=0.5*np.pi)
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle',  k=spring_constant, t0=720/21*np.pi/180)
+        angle_params['axis-angle-far']        = dict(k=spring_constant, t0=np.pi)
+        angle_params['b-b-p-angle-far']       = dict(k=spring_constant, t0=0.5*np.pi)
+        angle_params['axis-angle-far-nick']   = dict(k=spring_constant, t0=np.pi)
+        angle_params['b-b-p-angle-far-nick']  = dict(k=spring_constant, t0=0.5*np.pi)
+
+        angle_params['b-b-cross-angle']       = dict(k=spring_constant, t0=0.5*np.pi)
+        angle_params['p-p-cross-angle']       = dict(k=spring_constant, t0=720/21*np.pi/180)
 
     def update_harmonic_angle(self, angle_name, spring_constant=None, spring_angle=None):
         '''
         Update harmonic angle
         '''
         if spring_constant is not None:
-            self.harmonic_angle.angle_coeff.set(angle_name,  k=spring_constant)
+            _set_param(self.harmonic_angle.params, angle_name, k=spring_constant)
 
         if spring_angle is not None:
-            self.harmonic_angle.angle_coeff.set(angle_name,  t0=spring_angle)
+            _set_param(self.harmonic_angle.params, angle_name, t0=spring_angle)
 
     def params_to_harmonic_angles(self):
         '''
         Update harmonic angle parameters from the sim params dicionary
         '''
-        self.harmonic_angle.angle_coeff.set('p-b-p-angle', k=self.sim_params['p-b-p-angle']['k'],
-                                            t0=self.sim_params['p-b-p-angle']['r0'])
+        angle_params = self.harmonic_angle.params
+        sim_params   = self.sim_params
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-near',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
+        angle_params['p-b-p-angle'] = dict(k=sim_params['p-b-p-angle']['k'], t0=sim_params['p-b-p-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
+        angle_params['axis-angle-near']  = dict(k=sim_params['axis-angle']['k'],
+                                                t0=sim_params['axis-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-near-nick',  k=self.sim_params['axis-angle-nick']['k'],
-                                            t0=self.sim_params['axis-angle-nick']['r0'])
+        angle_params['b-b-p-angle-near'] = dict(k=sim_params['b-b-p-angle']['k'],
+                                                t0=sim_params['b-b-p-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-near-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
-                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
+        angle_params['axis-angle-near-nick']  = dict(k=sim_params['axis-angle-nick']['k'],
+                                                     t0=sim_params['axis-angle-nick']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
+        angle_params['b-b-p-angle-near-nick'] = dict(k=sim_params['b-b-p-angle-nick']['k'],
+                                                     t0=sim_params['b-b-p-angle-nick']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
+        angle_params['axis-angle-far']  = dict(k=sim_params['axis-angle']['k'],
+                                               t0=sim_params['axis-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=self.sim_params['axis-angle-nick']['k'],
-                                            t0=self.sim_params['axis-angle-nick']['r0'])
+        angle_params['b-b-p-angle-far'] = dict(k=sim_params['b-b-p-angle']['k'],
+                                               t0=sim_params['b-b-p-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
-                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
+        angle_params['axis-angle-far-nick']  = dict(k=sim_params['axis-angle-nick']['k'],
+                                                    t0=sim_params['axis-angle-nick']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-cross-angle', k=self.sim_params['b-b-cross-angle']['k'],
-                                            t0=self.sim_params['b-b-cross-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('p-p-cross-angle', k=self.sim_params['p-p-cross-angle']['k'],
-                                            t0=self.sim_params['p-p-cross-angle']['r0'])
+        angle_params['b-b-p-angle-far-nick'] = dict(k=sim_params['b-b-p-angle-nick']['k'],
+                                                    t0=sim_params['b-b-p-angle-nick']['r0'])
+
+        angle_params['b-b-cross-angle'] = dict(k=sim_params['b-b-cross-angle']['k'],
+                                               t0=sim_params['b-b-cross-angle']['r0'])
+        angle_params['p-p-cross-angle'] = dict(k=sim_params['p-p-cross-angle']['k'],
+                                               t0=sim_params['p-p-cross-angle']['r0'])
 
     def disable_harmonic_angles(self):
         '''
         Disable harmonic angles
         '''
-        self.harmonic_angle.disable()
+        self.disable_force(self.harmonic_angle)
 
     def enable_harmonic_angles(self):
         '''
         Enable harmonic angles
         '''
-        self.harmonic_angle.enable()
+        self.enable_force(self.harmonic_angle)
+
+    def dihedral_table(self, kappa, theta0):
+        '''
+        Tabulate the dihedral function (replaces func/coeff arguments of HOOMD 2 dihedral.table)
+        '''
+        theta = np.linspace(-np.pi, np.pi, self.dtable_width)
+        V, T  = self.dihedral_func(theta, kappa=kappa, theta0=theta0)
+
+        return dict(U=np.asarray(V, dtype=float), tau=np.asarray(T, dtype=float))
+
+    def set_dihedral(self, dihedral_name, kappa, theta0):
+        '''
+        Set the tabulated dihedral parameters
+        '''
+        self.dtable.params[dihedral_name] = self.dihedral_table(kappa, theta0)
 
     def set_harmonic_dihedrals(self, spring_constant=1000.0):
         '''
         Set harmonic dihedral
         '''
-        self.dtable = md.dihedral.table(width=10000)
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=0.0))
+        self.dtable_width = 10000
+
+        self.disable_force(getattr(self, 'dtable', None))
+        self.dtable = md.dihedral.Table(width=self.dtable_width)
+        self.update_harmonic_dihedrals(spring_constant=spring_constant)
+        self.enable_force(self.dtable)
 
     def update_harmonic_dihedrals(self, spring_constant=1000):
         '''
         Update harmonic dihedrals
         '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=self.origami.angle_per_bp))
-        
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=spring_constant, theta0=0.0))
+        self.set_dihedral('backbone-dihedral-near',      spring_constant, self.origami.angle_per_bp)
+        self.set_dihedral('backbone-dihedral-near-nick', spring_constant, self.origami.angle_per_bp)
+
+        self.set_dihedral('backbone-dihedral-far',       spring_constant, self.origami.angle_per_bp)
+        self.set_dihedral('backbone-dihedral-far-nick',  spring_constant, self.origami.angle_per_bp)
+
+        self.set_dihedral('b-b-cross-dihedral',          spring_constant, 0.0)
 
     def update_harmonic_dihedral(self, dihedral_name, spring_constant=None, dihedral_angle=None):
         '''
         Update harmonic angle
         '''
         if spring_constant is not None and dihedral_angle is not None:
-            self.dtable.dihedral_coeff.set(dihedral_name, func=self.dihedral_func,
-                                           coeff=dict(kappa=spring_constant, theta0=dihedral_angle))
+            self.set_dihedral(dihedral_name, spring_constant, dihedral_angle)
 
     def params_to_harmonic_dihedrals(self):
         '''
         Update harmonic dihedral parameters from sim params
         '''
+        sim_params = self.sim_params
 
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
-        
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
-        
-        self.dtable.dihedral_coeff.set('b-b-cross-dihedral', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['b-b-cross-dihedral']['k'],
-                                                  theta0=self.sim_params['b-b-cross-dihedral']['r0']))
+        self.set_dihedral('backbone-dihedral-near', sim_params['backbone-dihedral']['k'],
+                          sim_params['backbone-dihedral']['r0'])
+        self.set_dihedral('backbone-dihedral-near-nick', sim_params['backbone-dihedral-nick']['k'],
+                          sim_params['backbone-dihedral-nick']['r0'])
+
+        self.set_dihedral('backbone-dihedral-far', sim_params['backbone-dihedral']['k'],
+                          sim_params['backbone-dihedral']['r0'])
+        self.set_dihedral('backbone-dihedral-far-nick', sim_params['backbone-dihedral-nick']['k'],
+                          sim_params['backbone-dihedral-nick']['r0'])
+
+        self.set_dihedral('b-b-cross-dihedral', sim_params['b-b-cross-dihedral']['k'],
+                          sim_params['b-b-cross-dihedral']['r0'])
 
     def disable_far_potentials(self):
         '''
         Disable far potentials
         '''
+        sim_params = self.sim_params
 
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=0,
-                                          r0=self.sim_params['b-b']['r0'])
+        self.harmonic_bond.params['b-b-far']       = dict(k=0, r0=sim_params['b-b']['r0'])
+        self.harmonic_bond.params['p-p-rigid-far'] = dict(k=0, r0=sim_params['p-p-rigid']['r0'])
+        self.harmonic_bond.params['p-p-soft-far']  = dict(k=0, r0=sim_params['p-p-soft']['r0'])
 
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=0,
-                                          r0=self.sim_params['p-p-rigid']['r0'])
+        self.harmonic_angle.params['axis-angle-far']  = dict(k=0, t0=sim_params['axis-angle']['r0'])
+        self.harmonic_angle.params['b-b-p-angle-far'] = dict(k=0, t0=sim_params['b-b-p-angle']['r0'])
 
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=0,
-                                          r0=self.sim_params['p-p-soft']['r0'])
+        self.set_dihedral('backbone-dihedral-far', 0, sim_params['backbone-dihedral']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=0,
-                                            t0=self.sim_params['axis-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=0,
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
+        self.harmonic_angle.params['axis-angle-far-nick']  = dict(k=0, t0=sim_params['axis-angle']['r0'])
+        self.harmonic_angle.params['b-b-p-angle-far-nick'] = dict(k=0, t0=sim_params['b-b-p-angle']['r0'])
 
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=0,
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=0,
-                                            t0=self.sim_params['axis-angle']['r0'])
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=0,
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
-
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=0,
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
+        self.set_dihedral('backbone-dihedral-far-nick', 0, sim_params['backbone-dihedral']['r0'])
 
     def enable_far_potentials(self):
         '''
         Enable far potentials
         '''
+        sim_params = self.sim_params
 
-        self.harmonic_bond.bond_coeff.set('b-b-far', k=self.sim_params['b-b']['k'],
-                                          r0=self.sim_params['b-b']['r0'])
-        self.harmonic_bond.bond_coeff.set('p-p-rigid-far', k=self.sim_params['p-p-rigid']['k'],
-                                          r0=self.sim_params['p-p-rigid']['r0'])
+        self.harmonic_bond.params['b-b-far']       = dict(k=sim_params['b-b']['k'],
+                                                          r0=sim_params['b-b']['r0'])
+        self.harmonic_bond.params['p-p-rigid-far'] = dict(k=sim_params['p-p-rigid']['k'],
+                                                          r0=sim_params['p-p-rigid']['r0'])
+        self.harmonic_bond.params['p-p-soft-far']  = dict(k=sim_params['p-p-soft']['k'],
+                                                          r0=sim_params['p-p-soft']['r0'])
 
-        self.harmonic_bond.bond_coeff.set('p-p-soft-far', k=self.sim_params['p-p-soft']['k'],
-                                          r0=self.sim_params['p-p-soft']['r0'])
+        self.harmonic_angle.params['axis-angle-far']  = dict(k=sim_params['axis-angle']['k'],
+                                                             t0=sim_params['axis-angle']['r0'])
+        self.harmonic_angle.params['b-b-p-angle-far'] = dict(k=sim_params['b-b-p-angle']['k'],
+                                                             t0=sim_params['b-b-p-angle']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('axis-angle-far',  k=self.sim_params['axis-angle']['k'],
-                                            t0=self.sim_params['axis-angle']['r0'])
+        self.set_dihedral('backbone-dihedral-far', sim_params['backbone-dihedral']['k'],
+                          sim_params['backbone-dihedral']['r0'])
 
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far', k=self.sim_params['b-b-p-angle']['k'],
-                                            t0=self.sim_params['b-b-p-angle']['r0'])
+        self.harmonic_angle.params['axis-angle-far-nick']  = dict(k=sim_params['axis-angle-nick']['k'],
+                                                                  t0=sim_params['axis-angle-nick']['r0'])
+        self.harmonic_angle.params['b-b-p-angle-far-nick'] = dict(k=sim_params['b-b-p-angle-nick']['k'],
+                                                                  t0=sim_params['b-b-p-angle-nick']['r0'])
 
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-
-        self.harmonic_angle.angle_coeff.set('axis-angle-far-nick',  k=self.sim_params['axis-angle-nick']['k'],
-                                            t0=self.sim_params['axis-angle-nick']['r0'])
-
-        self.harmonic_angle.angle_coeff.set('b-b-p-angle-far-nick', k=self.sim_params['b-b-p-angle-nick']['k'],
-                                            t0=self.sim_params['b-b-p-angle-nick']['r0'])
-
-        self.dtable.dihedral_coeff.set('backbone-dihedral-far-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+        self.set_dihedral('backbone-dihedral-far-nick', sim_params['backbone-dihedral-nick']['k'],
+                          sim_params['backbone-dihedral-nick']['r0'])
 
     def disable_harmonic_dihedrals(self):
         '''
         Disable harmonic dihedrals
         '''
-        self.dtable.disable()
+        self.disable_force(self.dtable)
 
     def enable_harmonic_dihedrals(self):
         '''
         Enable harmonic dihedrals
         '''
-        self.dtable.enable()
+        self.enable_force(self.dtable)
 
     def disable_near_backbone_dihedrals(self):
         '''
         Disable near-backbone dihedrals
         '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=0.0,
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=0.0,
-                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+        self.set_dihedral('backbone-dihedral-near', 0.0, self.sim_params['backbone-dihedral']['r0'])
+        self.set_dihedral('backbone-dihedral-near-nick', 0.0, self.sim_params['backbone-dihedral-nick']['r0'])
 
     def enable_near_backbone_dihedrals(self):
         '''
         Disable near-backbone dihedrals
         '''
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral']['r0']))
-        self.dtable.dihedral_coeff.set('backbone-dihedral-near-nick', func=self.dihedral_func,
-                                       coeff=dict(kappa=self.sim_params['backbone-dihedral-nick']['k'],
-                                                  theta0=self.sim_params['backbone-dihedral-nick']['r0']))
+        self.set_dihedral('backbone-dihedral-near', self.sim_params['backbone-dihedral']['k'],
+                          self.sim_params['backbone-dihedral']['r0'])
+        self.set_dihedral('backbone-dihedral-near-nick', self.sim_params['backbone-dihedral-nick']['k'],
+                          self.sim_params['backbone-dihedral-nick']['r0'])
+
+    def crossover_filter(self, include_crossover=True, include_soft=True):
+        '''
+        Particle filter for the integration group
+        '''
+        if include_crossover:
+            return hoomd.filter.All()
+
+        # Crossover group
+        self.cross_group   = hoomd.filter.Tags([int(tag) for tag in self.crossover_particles])
+
+        # Get the non-crossover particle group
+        self.nocross_group = hoomd.filter.SetDifference(hoomd.filter.All(), self.cross_group)
+
+        if include_soft:
+            return self.nocross_group
+
+        # Soft group
+        self.soft_group    = hoomd.filter.Tags([int(tag) for tag in self.soft_particles])
+
+        # Get the non-crossover non-soft particle group
+        return hoomd.filter.SetDifference(self.nocross_group, self.soft_group)
 
     def set_nvt_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
 
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group = group.tag_list(name='cross_nvt', tags=self.crossover_particles)
-
-            # Get the non-rigid particle group
-            self.final_group  = group.difference('nocross_nvt', a=group.all(), b=self.cross_group)
+        self.final_group = self.crossover_filter(include_crossover)
 
         # Set the integrator
-        if self.nvt[include_crossover] is None:
-            self.nvt[include_crossover] = md.integrate.nvt(group=self.final_group, kT=kT, tau=1.0)
-
-        self.nvt[include_crossover].disable()
+        self.nvt[include_crossover] = md.methods.ConstantVolume(
+            filter=self.final_group, thermostat=md.methods.thermostats.MTTK(kT=kT, tau=1.0))
 
     def set_langevin_simulation_settings(self, time_step=0.0001, kT=1.0, include_crossover=True,
                                          rand_seed=42):
 
-        self.mode_standard = md.integrate.mode_standard(dt=time_step, aniso=None)
+        self.mode_standard = self.standard_integrator(time_step)
+        self.simulation.seed = rand_seed
 
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group = group.tag_list(name='cross_langevin', tags=self.crossover_particles)
-
-            # Get the non-rigid particle group
-            self.final_group = group.difference('nocross_langevin', a=group.all(), b=self.cross_group)
+        self.final_group = self.crossover_filter(include_crossover)
 
         # Set the integrator
-        if self.langevin[include_crossover] is None:
-            self.langevin[include_crossover] = md.integrate.langevin(group=self.final_group, dscale=1, kT=kT,
-                                                                     seed=rand_seed)
+        langevin = md.methods.Langevin(filter=self.final_group, kT=kT)
 
-        self.langevin[include_crossover].disable()
+        # HOOMD 2 dscale=1: gamma is equal to the particle diameter
+        snapshot = self.get_snapshot()
+        for typeid, particle_type in enumerate(snapshot.particles.types):
+            diameters = snapshot.particles.diameter[snapshot.particles.typeid == typeid]
+            if len(diameters) > 0:
+                langevin.gamma[particle_type] = float(diameters[0])
+
+        self.langevin[include_crossover] = langevin
 
     def set_nve_simulation_settings(self, time_step=0.001, include_crossover=True):
 
-        self.mode_minimize_fire = md.integrate.mode_minimize_fire(dt=time_step, aniso=None,
-                                                                  ftol=1e-2, Etol=1e-7)
-        self.mode_minimize_fire.reset()
+        self.mode_minimize_fire = md.minimize.FIRE(dt=time_step, force_tol=1e-2, angmom_tol=1e-1, energy_tol=1e-7,
+                                                   integrate_rotational_dof=self.integrate_rotational_dof)
 
-        if include_crossover:
-            self.final_group = group.all()
-        else:
-            # Crossover group
-            self.cross_group   = group.tag_list(name='cross_nve', tags=self.crossover_particles)
+        self.final_group = self.crossover_filter(include_crossover, include_soft=False)
 
-            # Soft group
-            self.soft_group    = group.tag_list(name='soft_nve', tags=self.soft_particles)
-
-            # Get the non-rigid particle group
-            self.nocross_group = group.difference('nocross_nve', a=group.all(), b=self.cross_group)
-
-            # Get the non-rigid particle group
-            self.final_group   = group.difference('nocross_nosoft_nve', a=self.nocross_group, b=self.soft_group)
         # Set the integrator
-        if self.nve[include_crossover] is None:
-            self.nve[include_crossover] = md.integrate.nve(group=self.final_group)
-
-        self.nve[include_crossover].disable()
+        self.nve[include_crossover] = md.methods.ConstantVolume(filter=self.final_group)
 
     def folding_protocol_run_upto(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
@@ -2877,25 +3172,22 @@ class CG3BodySimulation(Simulation):
         if nve_steps > 0:
             self.num_steps += nve_steps
 
-            self.nve[include_crossover].enable()
+            self.activate_integrator(self.mode_minimize_fire, self.nve[include_crossover])
             self.run_upto(self.num_steps)
-            self.nve[include_crossover].disable()
 
         # 2. Use nvt integrator
         if nvt_steps > 0:
             self.num_steps += nvt_steps
 
-            self.nvt[include_crossover].enable()
+            self.activate_integrator(self.mode_standard, self.nvt[include_crossover])
             self.run_upto(self.num_steps)
-            self.nvt[include_crossover].disable()
 
         # 3. Use langevin integrator
         if langevin_steps > 0:
             self.num_steps += langevin_steps
 
-            self.langevin[include_crossover].enable()
+            self.activate_integrator(self.mode_standard, self.langevin[include_crossover])
             self.run_upto(self.num_steps)
-            self.langevin[include_crossover].disable()
 
     def folding_protocol_run(self, nve_steps=0, nvt_steps=0, langevin_steps=0, include_crossover=True):
         '''
@@ -2905,19 +3197,15 @@ class CG3BodySimulation(Simulation):
         if nve_steps > 0:
             self.num_steps += nve_steps
 
-            self.nve[include_crossover].enable()
+            self.activate_integrator(self.mode_minimize_fire, self.nve[include_crossover])
             self.run(self.num_steps)
-            self.nve[include_crossover].disable()
 
         # 2. Use nvt integrator
         if nvt_steps > 0:
-            self.nvt[include_crossover].enable()
+            self.activate_integrator(self.mode_standard, self.nvt[include_crossover])
             self.run(nvt_steps)
-            self.nvt[include_crossover].disable()
 
         # 3. Use langevin integrator
         if langevin_steps > 0:
-
-            self.langevin[include_crossover].enable()
+            self.activate_integrator(self.mode_standard, self.langevin[include_crossover])
             self.run(langevin_steps)
-            self.langevin[include_crossover].disable()

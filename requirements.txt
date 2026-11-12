@@ -1,5 +1,6 @@
+# HOOMD-blue 7 is not distributed on PyPI. Install it with conda/micromamba (see environment.yml).
 cadnano==2.5.2.1
-gsd==4.2.0
+gsd==5.0.1
 numpy==2.3.5
 pandas==2.3.3
 PyYAML==6.0.3
