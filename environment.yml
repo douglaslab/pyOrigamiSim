@@ -14,7 +14,5 @@ dependencies:
   - pyyaml=6.0.3
   - scipy=1.16.3
   - termcolor=3.2.0
-  - pip
-  - pip:
-      # Required by the cadnano2.5 fork (see README)
-      - PyQt6
+  # Required by the cadnano2.5 fork (see README), which uses PyQt5
+  - pyqt=5.15

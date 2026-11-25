@@ -9,7 +9,7 @@ FROM mambaorg/micromamba:2.0.5
 
 USER root
 
-# Git to fetch cadnano and libraries required by PyQt6 (cadnano) in headless mode
+# Git to fetch cadnano and libraries required by PyQt5 (cadnano) in headless mode
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     git \
