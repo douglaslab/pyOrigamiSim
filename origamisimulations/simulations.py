@@ -2257,6 +2257,51 @@ class CG3BodySimulation(Simulation):
         self.sim_params['b-b-p-angle-nick']['k'] = self.nick_factor*self.sim_params['b-b-p-angle']['k']
         self.sim_params['backbone-dihedral-nick']['k'] = self.nick_factor*self.sim_params['backbone-dihedral']['k']
 
+    def get_unwrapped_positions(self, snapshot):
+        '''
+        Particle positions unwrapped with the image flags of the snapshot box
+        '''
+        box_L = np.array(snapshot.configuration.box[:3], dtype=float)
+        return (np.array(snapshot.particles.position, dtype=float) +
+                np.array(snapshot.particles.image, dtype=float)*box_L)
+
+    def determine_dimensions(self):
+        '''
+        Determine system dimensions in x,y,z from the unwrapped particle positions, so that a
+        structure crossing a periodic boundary is not measured as spanning the whole box
+        '''
+        self.current_particle_positions = self.get_unwrapped_positions(self.get_snapshot())
+
+        # Get the maximum dimensions
+        self.current_Lmax = (np.max(self.current_particle_positions, axis=0) -
+                             np.min(self.current_particle_positions, axis=0))
+
+        # Get the maximum value of current Lmax
+        self.max_current_Lmax = np.max(self.current_Lmax)
+
+    def set_box(self, Lx, Ly, Lz):
+        '''
+        Set an orthorhombic box with the particles unwrapped inside it.
+
+        The box is sized from the particle span, but center_particles centers on the mean position.
+        For asymmetric structures, particles then fall outside the new box, which HOOMD-blue 3+
+        rejects (nlist: particle out of bounds) instead of wrapping them as HOOMD 2 did. In that
+        case the particles are centered on the midpoint of their bounding box. Otherwise their
+        positions are kept, as in HOOMD 2.
+        '''
+        self.ensure_state()
+        snapshot = self.system.get_snapshot()
+        positions = self.get_unwrapped_positions(snapshot)
+
+        new_L = np.array([Lx, Ly, Lz], dtype=float)
+        if np.any(np.abs(positions) >= 0.5*new_L):
+            positions -= 0.5*(np.max(positions, axis=0) + np.min(positions, axis=0))
+
+        snapshot.configuration.box = [Lx, Ly, Lz, 0, 0, 0]
+        snapshot.particles.position[:] = positions
+        snapshot.particles.image[:] = 0
+        self.system.set_snapshot(snapshot)
+
     def update_export_PDB(self):
         '''
         Update origami particle positions and export PDB
