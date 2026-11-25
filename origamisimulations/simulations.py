@@ -34,6 +34,9 @@ NLIST_EXCLUSIONS = ('bond', 'constraint', 'body')
 # HOOMD 2 default neighbor list buffer distance (r_buff)
 NLIST_BUFFER = 0.4
 
+# Maximum displacement per step for the rigid body FIRE minimizations (nm). Must be well below the LJ sigma.
+RB_MAX_DISPLACEMENT = 0.1
+
 
 class WalltimeLimitReached(Exception):
     '''
@@ -2167,8 +2170,12 @@ class RigidBodySimulation(Simulation):
         self.mode_minimize_fire = md.minimize.FIRE(dt=time_step, force_tol=1e-1, angmom_tol=1e-1, energy_tol=1e-6,
                                                    integrate_rotational_dof=self.integrate_rotational_dof)
 
-        # Set the integrator
-        self.nve = md.methods.ConstantVolume(filter=self.integration_filter())
+        # Set the integrator. The rigid body centers have unit mass but collect the bond forces of
+        # all their constituents. When a repulsive stage that balanced stretched interbody bonds is
+        # switched off (e.g. Gauss -> LJ), bodies can gain enough speed to pass through each other in
+        # one step and blow up the short-range LJ. Cap the displacement per step below the LJ sigma.
+        self.nve = md.methods.DisplacementCapped(filter=self.integration_filter(),
+                                                 maximum_displacement=RB_MAX_DISPLACEMENT)
 
 
 class CG3BodySimulation(Simulation):
