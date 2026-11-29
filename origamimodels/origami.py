@@ -1966,12 +1966,19 @@ class Origami:
         self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1.-1', 'base.-1.-1'])
         self.CG3B_simulation.lj_map['b-b'].append(['base.-1.-1', 'base.-1.-1'])
 
+    def set_CG3B_geometry(self, geometry=None):
+        '''
+        DNA geometry for the CG3B simulation: a geometry YAML file, 'original', or None for the
+        default (parameters/oxdna_geometry.yaml)
+        '''
+        self.CG3B_geometry = geometry or None
+
     def prepare_CG3B_particles(self):
         '''
         Prepare CG3B rigid body particles
         '''
-        # Rigid body simulation
-        self.CG3B_simulation = CG3BodySimulation()
+        # Rigid body simulation (DNA geometry: see set_CG3B_geometry)
+        self.CG3B_simulation = CG3BodySimulation(geometry=getattr(self, 'CG3B_geometry', None))
 
         # Make rigid body simulation map
         self.CG3B_simulation.map2origami = {}

@@ -100,6 +100,9 @@ def main():
                         help="Coarse grain simulation protocol")
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
+    parser.add_argument("-geometry", "--geometry", type=str,
+                        help="CG3B DNA geometry: a YAML file like parameters/oxdna_geometry.yaml (the default), "
+                             "or 'original' for pyOrigamiSim's original geometry", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=2)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
@@ -157,6 +160,7 @@ def main():
                  'cgnsteps':    args.cgnsteps,
                  'cgfsteps':    args.cgfsteps,
                  'cgparams':    args.cgparams,
+                 'geometry':    args.geometry,
                  'cgtemp':      args.cgtemp,
                  'cgdistcutoff':args.cgdistcutoff,
                  'restartcg':   args.restartcg,
@@ -212,6 +216,7 @@ def main():
     new_origami.set_circularize(not args_dict['noncircular'])
     new_origami.get_scaffolds()
     new_origami.set_soft_far_distance_cutoff(args_dict['cgdistcutoff'])
+    new_origami.set_CG3B_geometry(args_dict.get('geometry'))
 
     # Circularize scaffolds if the scaffold is circular
     if not args_dict['noncircular']:
