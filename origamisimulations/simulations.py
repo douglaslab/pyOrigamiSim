@@ -37,6 +37,38 @@ NLIST_BUFFER = 0.4
 # Maximum displacement per step for the rigid body FIRE minimizations (nm). Must be well below the LJ sigma.
 RB_MAX_DISPLACEMENT = 0.1
 
+# DNA geometry of the CG3B model. The default is oxDNA2's geometry measured in CG3B terms
+# (parameters/oxdna_geometry.yaml, docs/oxdna_geometry.md); 'original' is pyOrigamiSim's
+# original geometry. PYORIGAMISIM_GEOMETRY (a file or 'original') overrides the default.
+DEFAULT_GEOMETRY_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                     'parameters', 'oxdna_geometry.yaml')
+ORIGINAL_GEOMETRY = {'dna_r': 1.0, 'dna_a': 0.3, 'bp_per_turn': 10.1, 'dna_alpha_deg': 120.0}
+
+
+def read_dna_geometry(source=None):
+    '''
+    CG3B geometric constants (nm, radians) from a geometry YAML file (its `pyorigamisim` block),
+    'original' for pyOrigamiSim's original geometry, or None/'' for the default.
+    Returns dna_r, dna_a, dna_gamma, dna_alpha and, when the source gives one, dna_hh.
+    '''
+    if not source:
+        source = os.environ.get('PYORIGAMISIM_GEOMETRY') or DEFAULT_GEOMETRY_FILE
+    if source == 'original':
+        values = ORIGINAL_GEOMETRY
+    else:
+        import yaml
+        with open(source, 'r') as stream:
+            doc = yaml.safe_load(stream)
+        values = doc.get('pyorigamisim', doc)
+    geometry = {'dna_r': float(values['dna_r']),
+                'dna_a': float(values['dna_a']),
+                'dna_gamma': 2*np.pi/float(values['bp_per_turn']),
+                'dna_alpha': float(values['dna_alpha_deg'])*np.pi/180}
+    if values.get('dna_hh') is not None:
+        geometry['dna_hh'] = float(values['dna_hh'])
+    geometry['source'] = source
+    return geometry
+
 
 class WalltimeLimitReached(Exception):
     '''
@@ -2182,20 +2214,24 @@ class CG3BodySimulation(Simulation):
     '''
     Phosphate - Base - Phosphate CG simulation class
     '''
-    def __init__(self):
+    def __init__(self, geometry=None):
         # Initialize the parent simulation class
         super().__init__()
 
-        # Independent parameters
-        self.dna_r = 1.0                                # Original:  1.0
-        self.dna_a = 0.3                                # Original:  0.3
-        self.dna_gamma = 360/10.1*np.pi/180             # Original: 10.1       
-        self.dna_alpha = 120.0*np.pi/180                # Original: 120
+        # Independent parameters: the DNA geometry (see read_dna_geometry). Default: oxDNA2's
+        # geometry (parameters/oxdna_geometry.yaml); 'original': dna_r 1.0, dna_a 0.3, 10.1 bp/turn,
+        # dna_alpha 120, dna_hh 2.12*dna_r.
+        self.geometry = geometry if isinstance(geometry, dict) else read_dna_geometry(geometry)
+        self.dna_r = self.geometry['dna_r']
+        self.dna_a = self.geometry['dna_a']
+        self.dna_gamma = self.geometry['dna_gamma']
+        self.dna_alpha = self.geometry['dna_alpha']
         self.nick_factor = 0.01                         # Original: 0.01
 
-        # Dependent parameters
+        # Dependent parameters. The interhelix distance is measured in oxDNA when the geometry gives
+        # one; otherwise it scales with the radius as before.
         self.dna_pp = np.sqrt(2*self.dna_r**2*(1-np.cos(self.dna_gamma))+self.dna_a**2)
-        self.dna_hh = 2.12*self.dna_r
+        self.dna_hh = self.geometry.get('dna_hh', 2.12*self.dna_r)
         self.dna_el = self.dna_r
 
         # Keep the default simulation parameters

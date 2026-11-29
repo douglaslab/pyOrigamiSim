@@ -16,6 +16,18 @@ micromamba activate origamisim
   Set `QT_QPA_PLATFORM=offscreen` on headless machines.
 - Use `-cpu` to run on the CPU. Without a GPU-enabled HOOMD build, the simulation falls back to the CPU.
 
+### DNA geometry (oxDNA2)
+- By default the CG3B model uses oxDNA2's DNA geometry, measured in CG3B terms
+  (`parameters/oxdna_geometry.yaml`): radius 0.850 nm, rise 0.347 nm, 10.31 bp/turn, minor-groove
+  angle 140.8° and interhelix distance 2.07 nm. The original geometry was 1.0 nm, 0.30 nm,
+  10.1 bp/turn, 120° and 2.12 nm. Every target derived from these constants follows them, and
+  spring constants stay at k = 1000. These are the same parameters the origami-particle-builder
+  simulation service runs.
+- `-geometry original` restores the original geometry, and `-geometry FILE` reads another geometry
+  YAML. `PYORIGAMISIM_GEOMETRY` sets the default from the environment.
+- [parameters/README.md](parameters/README.md) defines each geometry parameter and how its value was
+  obtained; [docs/oxdna_geometry.md](docs/oxdna_geometry.md) describes the measurement in full.
+
 ### VMD
 - Realtime visualization through IMD (`-vmd`) was removed in HOOMD-blue 3 and is no longer supported.
   Open the `*_RB.gsd` and `*_CG3B.gsd` trajectories in VMD with the [gsd-vmd](https://github.com/mphoward/gsd-vmd) plugin (>= 0.6.0) or in OVITO (>= 3.15.2).
