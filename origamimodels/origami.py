@@ -1966,12 +1966,19 @@ class Origami:
         self.CG3B_simulation.lj_map['p-b'].append(['phosphate.-1.-1', 'base.-1.-1'])
         self.CG3B_simulation.lj_map['b-b'].append(['base.-1.-1', 'base.-1.-1'])
 
+    def set_CG3B_geometry(self, geometry=None):
+        '''
+        DNA geometry for the CG3B simulation: a geometry YAML file, 'original', or None for the
+        default (parameters/oxdna_geometry.yaml)
+        '''
+        self.CG3B_geometry = geometry or None
+
     def prepare_CG3B_particles(self):
         '''
         Prepare CG3B rigid body particles
         '''
-        # Rigid body simulation
-        self.CG3B_simulation = CG3BodySimulation()
+        # Rigid body simulation (DNA geometry: see set_CG3B_geometry)
+        self.CG3B_simulation = CG3BodySimulation(geometry=getattr(self, 'CG3B_geometry', None))
 
         # Make rigid body simulation map
         self.CG3B_simulation.map2origami = {}
@@ -2255,19 +2262,23 @@ class Origami:
                                                               current_base_id,
                                                               current_pair_phosphate_id)] = angle_bond_type
                     elif dihedral_bond_type == "b-b-cross-dihedral":
-                        # Cross-over dihedral
-                        # Get the simulation particle ids
-                        previous_base_id   = current_nucleotide.reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
-                        next2_base_id      = next_nucleotide.forward_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
-
+                        # Cross-over angle
                         self.CG3B_simulation.harmonic_angles[(current_phosphate_id,
                                                               current_base_id,
                                                               next_phosphate_id)]       = angle_bond_type
 
-                        self.CG3B_simulation.harmonic_dihedrals[(previous_base_id,
-                                                                 current_base_id,
-                                                                 next_base_id,
-                                                                 next2_base_id)]        = dihedral_bond_type
+                        # Cross-over dihedral: needs a base on each side of the crossover. A strand
+                        # that starts or ends at the crossover has none there, so skip the dihedral.
+                        reverse_connection = current_nucleotide.reverse_connection
+                        next2_connection   = next_nucleotide.forward_connection
+                        if reverse_connection is not None and next2_connection is not None:
+                            previous_base_id = reverse_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+                            next2_base_id    = next2_connection.next_nucleotide.CG3B_sim_particle_ids["base"]
+
+                            self.CG3B_simulation.harmonic_dihedrals[(previous_base_id,
+                                                                     current_base_id,
+                                                                     next_base_id,
+                                                                     next2_base_id)]    = dihedral_bond_type
 
                 # Update previous nucleotide
                 previous_nucleotide = current_nucleotide
@@ -2352,10 +2363,11 @@ class Origami:
         Update particle coordinates from RB simulation snapshot
         '''
         # Read the trajectory
-        t = gsd.hoomd.open(name=output_gsd_file, mode='rb')
+        t = gsd.hoomd.open(name=output_gsd_file, mode='r')
 
         # Get the final snapshot
         self.RB_final_snapshot = t[-1]
+        t.close()
 
         # Assign the particle positions
         num_rigid_bodies = self.RB_simulation.num_rigid_bodies
@@ -2405,10 +2417,11 @@ class Origami:
         Update particle coordinates from RB simulation snapshot
         '''
         # Read the trajectory
-        t = gsd.hoomd.open(name=output_gsd_file, mode='rb')
+        t = gsd.hoomd.open(name=output_gsd_file, mode='r')
 
         # Get the final snapshot
         self.CG3B_final_snapshot = t[-1]
+        t.close()
 
         # Assign the particle positions
         num_particles = self.CG3B_final_snapshot.particles.N

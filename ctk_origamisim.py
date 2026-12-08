@@ -65,7 +65,7 @@ def main():
     parser.add_argument("-rbljs", "--rbljscale",  type=float, help="RB LJ box scale",           default=2.0)
     parser.add_argument("-rbljb", "--rbljbuffer", type=float, help="RB LJ box buffer distance", default=10.0)
 
-    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=2.0)
+    parser.add_argument("-cgljs", "--cgljscale",  type=float, help="CG3B LJ box scale",           default=1.0)  #Set to 1.0 for RTX4090 mobile GPU with 16GB memory
     parser.add_argument("-cgljb", "--cgljbuffer", type=float, help="CG3B LJ box buffer distance", default=10.0)
 
     parser.add_argument("-gpu", "--gpu",      type=int,   help="Id of gpu to run",       default=0)
@@ -100,6 +100,9 @@ def main():
                         help="Coarse grain simulation protocol")
     parser.add_argument("-cgparams", "--cgparams", type=str,
                         help="Potential parameters for coarse-grained simulation", default='')
+    parser.add_argument("-geometry", "--geometry", type=str,
+                        help="CG3B DNA geometry: a YAML file like parameters/oxdna_geometry.yaml (the default), "
+                             "or 'original' for pyOrigamiSim's original geometry", default='')
     parser.add_argument("-cgnitr", "--cgnitr", type=int,
                         help="Number of iterations for the CG3B multistep protocol", default=2)
     parser.add_argument("-cgnsteps", "--cgnsteps", type=int,
@@ -157,6 +160,7 @@ def main():
                  'cgnsteps':    args.cgnsteps,
                  'cgfsteps':    args.cgfsteps,
                  'cgparams':    args.cgparams,
+                 'geometry':    args.geometry,
                  'cgtemp':      args.cgtemp,
                  'cgdistcutoff':args.cgdistcutoff,
                  'restartcg':   args.restartcg,
@@ -180,6 +184,12 @@ def main():
     if args_dict['input'] is None or not os.path.isfile(args_dict['input']):
         parser.print_help()
         sys.exit('Input file does not exist!')
+
+    # Realtime VMD visualization relied on IMD, which was removed in HOOMD-blue 3
+    if args_dict['vmd']:
+        misctools.color_print('-vmd is not supported with HOOMD-blue >= 3 (IMD was removed). '
+                              'Open the *_RB.gsd and *_CG3B.gsd trajectories in VMD (gsd-vmd plugin) or OVITO.')
+        args_dict['vmd'] = False
 
     # Parse the simulation parameters
     rb_sim_parameters    = misctools.parse_sim_parameters(args_dict['rbparams'])
@@ -206,6 +216,7 @@ def main():
     new_origami.set_circularize(not args_dict['noncircular'])
     new_origami.get_scaffolds()
     new_origami.set_soft_far_distance_cutoff(args_dict['cgdistcutoff'])
+    new_origami.set_CG3B_geometry(args_dict.get('geometry'))
 
     # Circularize scaffolds if the scaffold is circular
     if not args_dict['noncircular']:
@@ -446,7 +457,6 @@ def main():
         CG3B_simulation.initialize_particles()
         CG3B_simulation.expand_simulation(1.0)
         CG3B_simulation.make_init_gsd(CG3B_init_gsd)
-        CG3B_simulation.make_init_xml(CG3B_init_xml)
 
     # Center particles
     CG3B_simulation.center_particles()
