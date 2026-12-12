@@ -1,8 +1,39 @@
-# HOOMD-blue 7 is not distributed on PyPI. Install it with conda/micromamba (see environment.yml).
-cadnano==2.5.2.1
+# Python dependencies validated with the patched HOOMD-blue 7.2.2 source build.
+# HOOMD-blue itself is built from source via Dockerfile or container/H722-engine.def
+# with the three patches in patches/.
+
+numpy==2.5.1
 gsd==5.0.1
-numpy==2.3.5
-pandas==2.3.3
+scipy==1.18.0
+pandas==3.0.5
 PyYAML==6.0.3
-scipy==1.16.3
-termcolor==3.2.0
+termcolor==3.3.0
+six==1.17.0
+python-dateutil==2.9.0.post0
+pytz==2026.3.post1
+matplotlib==3.10.8
+pillow==12.1.1
+rich==14.3.3
+
+# Cadnano's headless parser imports Qt through cadnano.app().
+PyQt6==6.9.1
+PyQt6-Qt6==6.9.2
+PyQt6_sip==13.10.2
+
+# Install cadnano 2.5.7 from the exact source revision used in validation:
+#   https://github.com/douglaslab/cadnano2.5
+#   a845d5aa544ffd21ab62fc10f38096fb8d4e0bc3
+#
+# Trajectory rendering for the diagnostics structure-progression strip is
+# provided by fresnel (BSD-3), installed from conda-forge in
+# Dockerfile and container/H722-engine.def rather than pinned here -- it is not
+# distributed on PyPI. The conda-forge build brings numpy 2.5.1, matching the
+# pin above. scripts/strip_renderer.py uses it; scripts/plot_simulation.py
+# falls back to the OVITO path in scripts/snapshot_renderer.py and warns
+# loudly if neither is importable.
+#
+# OVITO is NOT installed. It is redistributable (MIT wheel, LGPL-2.1 FFmpeg),
+# but it is ABI-bound to PySide6 -- ovito/qt_compat.py imports shiboken6
+# unconditionally, so the PyQt6 above cannot substitute and a --no-deps
+# install fails. That makes it ~893 MB against fresnel's ~50 MB, and it
+# rendered less legibly at the 100 px the strip actually uses.

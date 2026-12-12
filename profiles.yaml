@@ -1,0 +1,20 @@
+consumer-gpu:
+  cgrbuff: 0.20
+  cgnmaxcap: 256
+  cgcheck: 1
+
+a100:
+  cgrbuff: 0.30
+  cgnmaxcap: 0
+  cgcheck: 1
+
+cpu-safe:
+  cpu: true
+  cgnmaxcap: 0
+  cgrbuff: 0.4
+
+large-structure:
+  cgrbuff: 0.15
+  cgnmaxcap: 256
+  cgcheck: 1
+  boxscale: 150

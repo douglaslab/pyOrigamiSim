@@ -1,0 +1,177 @@
+From 0912dff8e63e81785e86608a2776421d43faab8b Mon Sep 17 00:00:00 2001
+From: Shawn Douglas <shawn.douglas@gmail.com>
+Date: Tue, 28 Jul 2026 21:24:10 -0700
+Subject: [PATCH] Add origamisim neighbor-list allocation telemetry
+
+---
+ hoomd/WarpTools.cuh           |  1 +
+ hoomd/md/NeighborList.cc      | 15 ++++++++++++++
+ hoomd/md/NeighborList.h       | 15 ++++++++++++++
+ hoomd/md/nlist.py             | 19 ++++++++++++++++++
+ hoomd/md/pytest/test_nlist.py | 37 +++++++++++++++++++++++++++++++++++
+ 5 files changed, 87 insertions(+)
+
+diff --git a/hoomd/WarpTools.cuh b/hoomd/WarpTools.cuh
+index 3a83322..2cf805d 100644
+--- a/hoomd/WarpTools.cuh
++++ b/hoomd/WarpTools.cuh
+@@ -24,6 +24,7 @@
+ #else
+ #include <cub/warp/warp_reduce.cuh>
+ #include <cub/warp/warp_scan.cuh>
++#include <cuda/std/functional>
+ #include <cuda/std/type_traits>
+ #endif
+ 
+diff --git a/hoomd/md/NeighborList.cc b/hoomd/md/NeighborList.cc
+index 07c9207..ebcc7a6 100644
+--- a/hoomd/md/NeighborList.cc
++++ b/hoomd/md/NeighborList.cc
+@@ -8,7 +8,9 @@
+ #include "NeighborList.h"
+ #include "hoomd/BondedGroupData.h"
+ 
++#include <algorithm>
+ #include <iostream>
++#include <pybind11/stl.h>
+ #include <stdexcept>
+ 
+ using namespace std;
+@@ -1577,6 +1579,14 @@ void NeighborList::resetConditions()
+     m_conditions.zeroFill();
+     }
+ 
++std::vector<unsigned int> NeighborList::getAllocatedNmax()
++    {
++    std::vector<unsigned int> result(m_pdata->getNTypes());
++    ArrayHandle<unsigned int> h_Nmax(m_Nmax, access_location::host, access_mode::read);
++    std::copy(h_Nmax.data, h_Nmax.data + result.size(), result.begin());
++    return result;
++    }
++
+ void NeighborList::growExclusionList()
+     {
+     unsigned int new_height = m_ex_list_indexer.getH() + 1;
+@@ -1885,6 +1895,11 @@ void export_NeighborList(pybind11::module& m)
+         .def("getNumUpdates", &NeighborList::getNumUpdates)
+         .def("getNumExclusions", &NeighborList::getNumExclusions)
+         .def_property_readonly("num_builds", &NeighborList::getNumUpdates)
++        .def_property_readonly("allocated_nmax", &NeighborList::getAllocatedNmax)
++        .def_property_readonly("allocated_nlist_elements",
++                               &NeighborList::getAllocatedNlistElements)
++        .def_property_readonly("allocated_nlist_bytes",
++                               &NeighborList::getAllocatedNlistBytes)
+         .def("getLocalPairList", &NeighborList::getLocalPairListPython)
+         .def("getPairList", &NeighborList::getPairListPython)
+         .def("setRCut", &NeighborList::setRCutPython)
+diff --git a/hoomd/md/NeighborList.h b/hoomd/md/NeighborList.h
+index 74483b1..66fd19e 100644
+--- a/hoomd/md/NeighborList.h
++++ b/hoomd/md/NeighborList.h
+@@ -288,6 +288,21 @@ class PYBIND11_EXPORT NeighborList : public Compute
+     //! Gets the shortest rebuild period this nlist has experienced since a call to resetStats
+     unsigned int getSmallestRebuild();
+ 
++    //! Get the allocated neighbor capacity for each particle type
++    std::vector<unsigned int> getAllocatedNmax();
++
++    //! Get the number of allocated entries in the flat neighbor array
++    size_t getAllocatedNlistElements()
++        {
++        return m_nlist.getNumElements();
++        }
++
++    //! Get the allocated size of the flat neighbor array in bytes
++    size_t getAllocatedNlistBytes()
++        {
++        return m_nlist.getNumElements() * sizeof(unsigned int);
++        }
++
+     // @}
+     //! \name Get data
+     // @{
+diff --git a/hoomd/md/nlist.py b/hoomd/md/nlist.py
+index f1522a2..54d9427 100644
+--- a/hoomd/md/nlist.py
++++ b/hoomd/md/nlist.py
+@@ -432,6 +432,25 @@ class NeighborList(Compute):
+         """
+         return self._cpp_obj.num_builds
+ 
++    @log(requires_run=True, default=False, category="sequence")
++    def allocated_nmax(self):
++        """tuple[int]: Allocated neighbor capacity for each particle type.
++
++        This origamisim telemetry extension exposes the per-type capacities
++        used to size the flat neighbor array after overflow-driven growth.
++        """
++        return tuple(self._cpp_obj.allocated_nmax)
++
++    @log(requires_run=True, default=False)
++    def allocated_nlist_elements(self):
++        """int: Allocated entries in the flat neighbor array."""
++        return self._cpp_obj.allocated_nlist_elements
++
++    @log(requires_run=True, default=False)
++    def allocated_nlist_bytes(self):
++        """int: Allocated bytes in the flat neighbor array."""
++        return self._cpp_obj.allocated_nlist_bytes
++
+ 
+ class Cell(NeighborList):
+     r"""Neighbor list computed via a cell list.
+diff --git a/hoomd/md/pytest/test_nlist.py b/hoomd/md/pytest/test_nlist.py
+index e6ee42f..b4e9db0 100644
+--- a/hoomd/md/pytest/test_nlist.py
++++ b/hoomd/md/pytest/test_nlist.py
+@@ -217,10 +217,47 @@ def test_cell_properties(simulation_factory, lattice_snapshot_factory):
+     assert nlist.allocated_particles_per_cell >= 1
+ 
+ 
++def test_allocation_telemetry(
++    nlist_params, simulation_factory, lattice_snapshot_factory
++):
++    """The origamisim extension reports live neighbor-list capacity."""
++    nlist_cls, required_args = nlist_params
++    nlist = nlist_cls(**required_args, buffer=0.4)
++    lj = hoomd.md.pair.LJ(nlist, default_r_cut=1.1)
++    for pair in (("A", "A"), ("A", "B"), ("B", "B")):
++        lj.params[pair] = dict(epsilon=1, sigma=1)
++
++    integrator = hoomd.md.Integrator(
++        0.005,
++        forces=[lj],
++        methods=[hoomd.md.methods.Langevin(hoomd.filter.All(), kT=1)],
++    )
++    sim = simulation_factory(lattice_snapshot_factory(n=10))
++    sim.operations.integrator = integrator
++    sim.run(1)
++
++    assert len(nlist.allocated_nmax) == len(sim.state.particle_types)
++    assert all(value > 0 for value in nlist.allocated_nmax)
++    assert nlist.allocated_nlist_elements > 0
++    assert nlist.allocated_nlist_bytes == 4 * nlist.allocated_nlist_elements
++
++
+ def test_logging():
+     base_loggables = {
+         "shortest_rebuild": {"category": LoggerCategories.scalar, "default": True},
+         "num_builds": {"category": LoggerCategories.scalar, "default": False},
++        "allocated_nmax": {
++            "category": LoggerCategories.sequence,
++            "default": False,
++        },
++        "allocated_nlist_elements": {
++            "category": LoggerCategories.scalar,
++            "default": False,
++        },
++        "allocated_nlist_bytes": {
++            "category": LoggerCategories.scalar,
++            "default": False,
++        },
+     }
+     logging_check(hoomd.md.nlist.NeighborList, ("md", "nlist"), base_loggables)
+ 
+-- 
+2.43.0
+

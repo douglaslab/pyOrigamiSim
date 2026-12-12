@@ -1,0 +1,113 @@
+From 5574024a93675584b7c65a5cc9568ef34cdfb26b Mon Sep 17 00:00:00 2001
+From: Shawn Douglas <shawn.douglas@gmail.com>
+Date: Wed, 29 Jul 2026 00:47:23 -0700
+Subject: [PATCH] Restore special-pair LJ alpha parameter
+
+---
+ hoomd/md/EvaluatorSpecialPairLJ.h    | 8 ++++++--
+ hoomd/md/pytest/test_special_pair.py | 7 +++++++
+ hoomd/md/special_pair.py             | 9 +++++++--
+ 3 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/hoomd/md/EvaluatorSpecialPairLJ.h b/hoomd/md/EvaluatorSpecialPairLJ.h
+index 1a4fc67..a0e524f 100644
+--- a/hoomd/md/EvaluatorSpecialPairLJ.h
++++ b/hoomd/md/EvaluatorSpecialPairLJ.h
+@@ -36,6 +36,7 @@ struct special_lj_params
+     {
+     Scalar sigma_6;
+     Scalar epsilon_x_4;
++    Scalar alpha;
+     Scalar r_cutsq;
+ 
+ #ifdef ENABLE_HIP
+@@ -47,7 +48,7 @@ struct special_lj_params
+ #endif
+ 
+ #ifndef __HIPCC__
+-    special_lj_params() : sigma_6(0.), epsilon_x_4(0.), r_cutsq(0.) { }
++    special_lj_params() : sigma_6(0.), epsilon_x_4(0.), alpha(1.), r_cutsq(0.) { }
+ 
+     special_lj_params(pybind11::dict v)
+         {
+@@ -55,6 +56,7 @@ struct special_lj_params
+         auto epsilon(v["epsilon"].cast<Scalar>());
+         sigma_6 = sigma * sigma * sigma * sigma * sigma * sigma;
+         epsilon_x_4 = Scalar(4.0) * epsilon;
++        alpha = v["alpha"].cast<Scalar>();
+ 
+         // r_cutsq is set later in PotentialSpecialPair<evaluator>::setRCut
+         r_cutsq = 0.;
+@@ -65,6 +67,7 @@ struct special_lj_params
+         pybind11::dict v;
+         v["sigma"] = pow(sigma_6, 1. / 6.);
+         v["epsilon"] = epsilon_x_4 / 4.0;
++        v["alpha"] = alpha;
+         return v;
+         }
+ #endif
+@@ -90,7 +93,8 @@ class EvaluatorSpecialPairLJ
+     */
+     DEVICE EvaluatorSpecialPairLJ(Scalar _rsq, const param_type& _params)
+         : rsq(_rsq), lj1(_params.epsilon_x_4 * _params.sigma_6 * _params.sigma_6),
+-          lj2(_params.epsilon_x_4 * _params.sigma_6), rcutsq(_params.r_cutsq)
++          lj2(_params.alpha * _params.epsilon_x_4 * _params.sigma_6),
++          rcutsq(_params.r_cutsq)
+         {
+         }
+ 
+diff --git a/hoomd/md/pytest/test_special_pair.py b/hoomd/md/pytest/test_special_pair.py
+index bf19e7f..937d6d3 100644
+--- a/hoomd/md/pytest/test_special_pair.py
++++ b/hoomd/md/pytest/test_special_pair.py
+@@ -27,6 +27,13 @@ special_pair_test_parameters = [
+         24 * 0.5**6 * 1.5 * (R**6 - 2 * 0.5**6) / R**13,
+         4 * 1.5 * ((0.5 / R) ** 12 - (0.5 / R) ** 6),
+     ),
++    (
++        hoomd.md.special_pair.LJ,
++        dict(epsilon=1.5, sigma=0.5, alpha=0.0),
++        2.5,
++        -48 * 1.5 * 0.5**12 / R**13,
++        4 * 1.5 * (0.5 / R) ** 12,
++    ),
+     (
+         hoomd.md.special_pair.Coulomb,
+         dict(alpha=1.5),
+diff --git a/hoomd/md/special_pair.py b/hoomd/md/special_pair.py
+index b96dd18..7e62b04 100644
+--- a/hoomd/md/special_pair.py
++++ b/hoomd/md/special_pair.py
+@@ -87,7 +87,7 @@ class LJ(SpecialPair):
+         \begin{cases}
+          4 \varepsilon
+             \left[ \left( \frac{\sigma}{r} \right)^{12} -
+-                   \left( \frac{\sigma}{r} \right)^{6} \right]
++                   \alpha \left( \frac{\sigma}{r} \right)^{6} \right]
+                               & r < r_{\mathrm{cut}} \\
+          0 & r \ge r_{\mathrm{cut}} \\
+         \end{cases}
+@@ -120,6 +120,9 @@ class LJ(SpecialPair):
+             * ``sigma`` (`float`, **required**) - particle size
+               :math:`[\mathrm{length}]`
+ 
++            * ``alpha`` (`float`, optional) - attractive-term scale
++              :math:`[\mathrm{dimensionless}]`. Defaults to 1.
++
+         r_cut (TypeParameter[``special pair type``, float]):
+             The cut-off distance for special pair potential
+             :math:`[\mathrm{length}]`
+@@ -136,7 +139,9 @@ class LJ(SpecialPair):
+         params = TypeParameter(
+             "params",
+             "special_pair_types",
+-            TypeParameterDict(epsilon=float, sigma=float, len_keys=1),
++            TypeParameterDict(
++                epsilon=float, sigma=float, alpha=1.0, len_keys=1
++            ),
+         )
+         r_cut = TypeParameter(
+             "r_cut", "special_pair_types", TypeParameterDict(float, len_keys=1)
+-- 
+2.43.0
+

@@ -1,4 +1,26 @@
 __pycache__/
 *.py[cod]
 .DS_Store
-.claude/launch.json
+
+# Simulation output data
+sim_data/
+*_sim_[0-9][0-9][0-9]/
+
+# Test run output directories
+test_*/
+*_test/
+*_test_run*/
+*_run2/
+
+# Reference data (large GSD/PDB collections)
+reference_data_*/
+
+# Overnight run artifacts
+overnight_run*
+OVERNIGHT_RUN*
+
+# Backup files
+*_backup.py
+
+# Design sim outputs (keep .json files, ignore sim folders)
+designs/*_sim_*/

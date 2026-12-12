@@ -92,71 +92,104 @@ def overestimate_sphere_radius(num_edges, edge_length):
     return (maximum_radius, maximum_vertices)
 
 
-def step_function(theta, k, A, B):
-    '''
-    Step function
-    '''
-    exp = np.exp(-k*theta)
-
-    return A*(1.0 - 1.0/(1.0+exp)) + B
-
-
-def deriv_step_function(theta, k, A, B):
-    '''
-    Derivative function
-    '''
-
-    exp = np.exp(-k*theta)
-
-    step_value = 1.0/(1.0+exp)
-
-    return -k*step_value*(1-step_value)
-
-
-def step_harmonic_dihedral(theta, kappa, theta0):
-    '''
-    Harmonic dihedral
-    '''
-    # Step function parameters
-    # Step function is necessary to prevent dihedral values less than 0
-
-    A = 1E4
-    B = 0
-    k = 1E2
-
-    step_value       = step_function(theta, k, A, B)
-    deriv_step_value = deriv_step_function(theta, k, A, B)
-
-    V = step_value + 0.5 * kappa * (theta-theta0)**2
-    F = -deriv_step_value + -kappa*(theta-theta0)
-    return (V, F)
-
-
-def harmonic_dihedral(theta, kappa, theta0):
-    '''
-    Harmonic dihedral
-    '''
-    V = 0.5 * kappa * (theta-theta0)**2
-    F = -kappa*(theta-theta0)
-    return (V, F)
-
-
 def cosine_dihedral(theta, kappa, theta0, freq=1.0):
     '''
-    Harmonic dihedral
+    Legacy degree-scaled cosine dihedral.
+
+    HOOMD's dihedral.table evaluates the callback on [-pi, pi] in RADIANS, so
+    the pi/180 factor here is a unit mismatch inherited from the original code:
+    it makes the effective curvature 0.5*kappa*(pi/180)^2 rather than kappa.
+    Retained as the frozen production form (see docs/098 and docs/004).
     '''
     V = 0.5*kappa*(1-np.cos(np.pi/180.0*freq*(theta-theta0)))
     F = -0.5*np.pi/180.0*freq*kappa*np.sin(np.pi/180*freq*(theta-theta0))
     return (V, F)
 
 
-def gaussian_dihedral(theta, kappa, theta0, sigma=75.0):
+def harmonic_dihedral(theta, kappa, theta0):
     '''
-    Asymmetric dihedral potential
+    Radians-native quadratic harmonic dihedral (upstream pyOrigamiSim form,
+    commit 751fedc). Curvature at theta0 is exactly kappa.
+
+    Not periodic on [-pi, pi]: V(-pi) != V(pi) whenever theta0 != 0, so the
+    tabulated potential has a step at the table boundary. Use
+    wrapped_harmonic_dihedral if trajectories sample near +/-pi.
     '''
-    V =  kappa*(1 - np.exp(-(theta-theta0)**2/sigma**2))
-    F = -2*(theta-theta0)/sigma**2*kappa*np.exp(-(theta-theta0)**2/sigma**2)
+    V = 0.5*kappa*(theta-theta0)**2
+    F = -kappa*(theta-theta0)
     return (V, F)
+
+
+def wrapped_harmonic_dihedral(theta, kappa, theta0):
+    '''
+    Minimum-image (periodic) quadratic harmonic dihedral.
+
+    Identical to harmonic_dihedral for |theta-theta0| <= pi but continuous
+    across the +/-pi table boundary. The price is a cusp in V (force sign flip)
+    at |theta-theta0| = pi, which is the standard trade-off for a periodic
+    quadratic restraint.
+    '''
+    delta = (theta - theta0 + np.pi) % (2.0*np.pi) - np.pi
+    V = 0.5*kappa*delta**2
+    F = -kappa*delta
+    return (V, F)
+
+
+def softcap_cosine_dihedral(theta, kappa, theta0, delta):
+    '''
+    Soft-capped (bounded-torque) harmonic dihedral, cosine well.
+
+    Stiff near equilibrium, saturating torque for strained crossovers:
+        V = kappa*delta^2*(1 - cos(x/delta)),   x = min-image(theta - theta0)
+        F = -kappa*delta*sin(x/delta)
+    Curvature at theta0 is exactly kappa (V -> 0.5*kappa*x^2 as delta -> inf, i.e.
+    the harmonic limit). Torque magnitude is bounded by kappa*delta. Periodic on
+    [-pi, pi] via the minimum-image argument, so no table-boundary discontinuity.
+    A re-parameterised generalisation of the legacy cosine dihedral with the
+    curvature and the cap width decoupled.
+    '''
+    x = (theta - theta0 + np.pi) % (2.0*np.pi) - np.pi
+    V = kappa*delta*delta*(1.0 - np.cos(x/delta))
+    F = -kappa*delta*np.sin(x/delta)
+    return (V, F)
+
+
+def softcap_gaussian_dihedral(theta, kappa, theta0, delta):
+    '''
+    Soft-capped harmonic dihedral, Gaussian well.
+
+    Like softcap_cosine but the torque *releases* to zero for badly-strained
+    crossovers rather than saturating:
+        V = kappa*delta^2*(1 - exp(-0.5*(x/delta)^2)),   x = min-image(theta - theta0)
+        F = -kappa*x*exp(-0.5*(x/delta)^2)
+    Curvature at theta0 is exactly kappa (harmonic limit as delta -> inf). Torque
+    vanishes for |x| >> delta, fully relaxing crossovers far from equilibrium.
+    '''
+    x = (theta - theta0 + np.pi) % (2.0*np.pi) - np.pi
+    g = np.exp(-0.5*(x/delta)**2)
+    V = kappa*delta*delta*(1.0 - g)
+    F = -kappa*x*g
+    return (V, F)
+
+
+# Selectable UC3B dihedral functional forms. The key is the value accepted by
+# origamisim.py's --cgdihedralform flag; 'legacy-cosine-deg' is the frozen
+# production default and must stay first/unchanged.
+DIHEDRAL_FORMS = {
+    'legacy-cosine-deg':     cosine_dihedral,
+    'harmonic-rad':          harmonic_dihedral,
+    'harmonic-rad-wrapped':  wrapped_harmonic_dihedral,
+}
+
+# Selectable form for the CROSSOVER dihedral only. Backbone dihedrals
+# keep the --cgdihedralform selection; the crossover term may additionally use a
+# soft-capped well. 'inherit' (default) reuses the backbone form, so an un-flagged
+# run is unchanged. These forms take an extra `delta` coeff.
+XO_DIHEDRAL_FORMS = {
+    'inherit':      None,
+    'softcap-cos':  softcap_cosine_dihedral,
+    'softcap-gauss': softcap_gaussian_dihedral,
+}
 
 
 def unit_vector(vec):
@@ -171,14 +204,14 @@ def dist_to_vec(points, vec_start_point, vec_end_point):
     Get the distance to a vector along a point
     '''
     vec = vec_end_point - vec_start_point
-    vec_length = vector_length(vec) 
+    vec_length = vector_length(vec)
     vec_unit   = unit_vector(vec)
 
     # Get the point vectors
     point_vecs   = points - vec_start_point
     point_dists2 = np.sum(point_vecs**2,axis=1)
     proj_dists   = point_vecs.dot(vec_unit)
-    normal_dists = np.sqrt(point_dists2 - proj_dists**2) 
+    normal_dists = np.sqrt(point_dists2 - proj_dists**2)
 
     # Normalized projected distances
     proj_dists_normalized = proj_dists/vec_length
@@ -201,15 +234,76 @@ def center_mass(coordinates):
     return center
 
 
-def angle(pointA, pointB, pointC):
-    '''
-    Determine the angle for three points
-    '''
-    vecBA = pointA-pointB
-    vecBC = pointC-pointB
-    dot_product = vecBA.dot(vecBC)/(vector_length(vecBA)*vector_length(vecBC))
+def rigid_body_principal_frame(relative_positions):
+    """Principal moments, orientation and body-frame sites of a rigid body.
 
-    return np.arccos(dot_product)*180.0/np.pi
+    The body carries unit total mass spread evenly over its sites, measured
+    from the body center. Returns the principal moments, the scalar-first
+    quaternion that rotates the principal (body) frame onto the design frame,
+    and the site positions expressed in the principal frame, so the placed
+    body reproduces the design coordinates exactly.
+    """
+    positions = np.asarray(relative_positions, dtype=float)
+    if positions.ndim != 2 or positions.shape[1:] != (3,) or len(positions) == 0:
+        raise ValueError('rigid-body coordinates must have shape (N, 3)')
+    if not np.all(np.isfinite(positions)):
+        raise ValueError('rigid-body coordinates must be finite')
+
+    inertia = (np.sum(positions**2) * np.eye(3)
+               - positions.T @ positions) / len(positions)
+    moments, rotation = np.linalg.eigh(inertia)
+    if np.linalg.det(rotation) < 0:
+        rotation[:, 0] *= -1
+
+    # Scalar-first quaternion of the proper rotation matrix (Shepperd).
+    trace = np.trace(rotation)
+    candidates = np.array([trace, rotation[0, 0], rotation[1, 1], rotation[2, 2]])
+    pick = int(np.argmax(candidates))
+    if pick == 0:
+        quaternion = np.array([1.0 + trace,
+                               rotation[2, 1] - rotation[1, 2],
+                               rotation[0, 2] - rotation[2, 0],
+                               rotation[1, 0] - rotation[0, 1]])
+    else:
+        i = pick - 1
+        j, k = (i + 1) % 3, (i + 2) % 3
+        quaternion = np.zeros(4)
+        quaternion[0] = rotation[k, j] - rotation[j, k]
+        quaternion[1 + i] = 1.0 + 2.0 * rotation[i, i] - trace
+        quaternion[1 + j] = rotation[j, i] + rotation[i, j]
+        quaternion[1 + k] = rotation[k, i] + rotation[i, k]
+    quaternion /= np.linalg.norm(quaternion)
+    if quaternion[0] < 0:
+        quaternion = -quaternion
+
+    return np.clip(moments, 0.0, None), quaternion, positions @ rotation
+
+
+def rigid_body_mass_properties(coordinates):
+    """Return unit-site center, total mass, and body-frame diagonal inertia.
+
+    The rigid-body sites in the reduced model each carry unit mass. HOOMD
+    integrates only the central particle, so that particle must carry the sum
+    of the constituent masses and their moment of inertia. The current body
+    frame is the design coordinate frame; return the diagonal tensor entries
+    in that frame without changing the initialized geometry.
+    """
+    coordinates = np.asarray(coordinates, dtype=float)
+    if (coordinates.ndim != 2 or coordinates.shape[1:] != (3,)
+            or len(coordinates) == 0):
+        raise ValueError('rigid-body coordinates must have shape (N, 3)')
+    if not np.all(np.isfinite(coordinates)):
+        raise ValueError('rigid-body coordinates must be finite')
+
+    center = np.mean(coordinates, axis=0)
+    offsets = coordinates - center
+    squared = offsets * offsets
+    inertia = np.array([
+        np.sum(squared[:, 1] + squared[:, 2]),
+        np.sum(squared[:, 0] + squared[:, 2]),
+        np.sum(squared[:, 0] + squared[:, 1]),
+    ])
+    return center, float(len(coordinates)), inertia
 
 
 def vector_length(vector):
@@ -219,15 +313,6 @@ def vector_length(vector):
     return np.sqrt(np.inner(vector, vector))
 
 
-def moment_inertia(coordinates):
-    '''
-    Calculate moment of inertia
-    '''
-    diff_coordinates = coordinates - center_mass(coordinates)
-    inertia          = np.sum(diff_coordinates**2, axis=0)
-    return inertia
-
-
 def eular_distance(particle_coor_1, particle_coor_2):
     '''
     Measure the eular distance between two coordinates
@@ -235,22 +320,3 @@ def eular_distance(particle_coor_1, particle_coor_2):
     diff_vec = np.array(particle_coor_2) - np.array(particle_coor_1)
 
     return np.sqrt(np.sum(diff_vec**2))
-
-
-def rotate_z(self, coor, angle):
-    '''
-    Rotate along Z-axis
-    '''
-    rad = angle/180*np.pi
-    rot = np.array([[np.cos(rad),   np.sin(rad), 0],
-                    [-np.sin(rad),  np.cos(rad), 0],
-                    [0,            0,            1]])
-
-    return coor.dot(rot)
-
-
-def translate_z(self, coor, dz):
-    '''
-    Translate along Z-axis
-    '''
-    return np.array([coor[0], coor[1], coor[2]+dz])

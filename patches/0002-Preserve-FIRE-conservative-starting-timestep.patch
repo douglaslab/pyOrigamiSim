@@ -1,0 +1,153 @@
+From e81aec7a27aa5a5b92be707c5bf08f7f8c00770c Mon Sep 17 00:00:00 2001
+From: Shawn Douglas <shawn.douglas@gmail.com>
+Date: Tue, 28 Jul 2026 23:33:15 -0700
+Subject: [PATCH] Preserve FIRE conservative starting timestep
+
+---
+ hoomd/md/FIREEnergyMinimizer.cc       |  6 +++++-
+ hoomd/md/FIREEnergyMinimizer.h        | 23 ++++++++++++++++++++
+ hoomd/md/minimize/fire.py             | 14 +++++++++++++
+ hoomd/md/pytest/test_minimize_fire.py | 30 +++++++++++++++++++++++++++
+ 4 files changed, 72 insertions(+), 1 deletion(-)
+
+diff --git a/hoomd/md/FIREEnergyMinimizer.cc b/hoomd/md/FIREEnergyMinimizer.cc
+index 593636c..1160cb2 100644
+--- a/hoomd/md/FIREEnergyMinimizer.cc
++++ b/hoomd/md/FIREEnergyMinimizer.cc
+@@ -496,7 +496,11 @@ void export_FIREEnergyMinimizer(pybind11::module& m)
+         .def_property("energy_tol", &FIREEnergyMinimizer::getEtol, &FIREEnergyMinimizer::setEtol)
+         .def_property("min_steps_conv",
+                       &FIREEnergyMinimizer::getMinSteps,
+-                      &FIREEnergyMinimizer::setMinSteps);
++                      &FIREEnergyMinimizer::setMinSteps)
++        .def_property("dt",
++                      &FIREEnergyMinimizer::getDeltaTMax,
++                      &FIREEnergyMinimizer::setDeltaTMax)
++        .def_property_readonly("current_dt", &FIREEnergyMinimizer::getCurrentDeltaT);
+     }
+ 
+     } // end namespace detail
+diff --git a/hoomd/md/FIREEnergyMinimizer.h b/hoomd/md/FIREEnergyMinimizer.h
+index dda1b5d..0ac79ba 100644
+--- a/hoomd/md/FIREEnergyMinimizer.h
++++ b/hoomd/md/FIREEnergyMinimizer.h
+@@ -40,6 +40,29 @@ class PYBIND11_EXPORT FIREEnergyMinimizer : public IntegratorTwoStep
+     //! Perform one minimization iteration
+     virtual void update(uint64_t timestep);
+ 
++    //! Set the maximum timestep without overwriting FIRE's active adaptive timestep
++    void setDeltaTMax(Scalar deltaT)
++        {
++        m_deltaT_max = deltaT;
++        m_deltaT_set = deltaT / Scalar(10.0);
++        if (getDeltaT() > deltaT)
++            {
++            IntegratorTwoStep::setDeltaT(deltaT);
++            }
++        }
++
++    //! Return the configured maximum timestep
++    Scalar getDeltaTMax()
++        {
++        return m_deltaT_max;
++        }
++
++    //! Return the active adaptive timestep
++    Scalar getCurrentDeltaT()
++        {
++        return getDeltaT();
++        }
++
+     //! Return whether or not the minimization has converged
+     bool hasConverged() const
+         {
+diff --git a/hoomd/md/minimize/fire.py b/hoomd/md/minimize/fire.py
+index 39e8f9c..13abd80 100644
+--- a/hoomd/md/minimize/fire.py
++++ b/hoomd/md/minimize/fire.py
+@@ -64,6 +64,10 @@ class FIRE(_DynamicIntegrator):
+         min_steps_conv (int):
+             A minimum number of attempts before convergence criteria are
+             considered.
++        current_dt (float):
++            Read-only active adaptive timestep
++            :math:`[\\mathrm{time}]`. FIRE initializes this to ``dt / 10``
++            and changes it while minimizing.
+ 
+     `FIRE` is a `hoomd.md.Integrator` that uses the Fast Inertial Relaxation
+     Engine (FIRE) algorithm to minimize the potential energy for a group of
+@@ -203,6 +207,9 @@ class FIRE(_DynamicIntegrator):
+         min_steps_conv (int):
+             A minimum number of attempts before convergence criteria are
+             considered.
++        current_dt (float):
++            Read-only active adaptive timestep
++            :math:`[\\mathrm{time}]`.
+ 
+     """
+ 
+@@ -279,6 +286,13 @@ class FIRE(_DynamicIntegrator):
+         """float: Get the energy after the last iteration of the minimizer."""
+         return self._cpp_obj.energy
+ 
++    @log(default=False)
++    def current_dt(self):
++        """float: Active adaptive timestep."""
++        if not self._attached:
++            return self.dt / 10
++        return self._cpp_obj.current_dt
++
+     @log(default=False)
+     def converged(self):
+         """bool: True when the minimizer has converged, else False."""
+diff --git a/hoomd/md/pytest/test_minimize_fire.py b/hoomd/md/pytest/test_minimize_fire.py
+index 3410632..93fbac2 100644
+--- a/hoomd/md/pytest/test_minimize_fire.py
++++ b/hoomd/md/pytest/test_minimize_fire.py
+@@ -104,6 +104,35 @@ def test_get_set_params(simulation_factory, two_particle_snapshot_factory):
+     _assert_error_if_nonpositive(fire)
+ 
+ 
++def test_attachment_retains_conservative_starting_timestep(
++    simulation_factory, two_particle_snapshot_factory
++):
++    """FIRE starts at one tenth of the configured maximum timestep."""
++    snap = two_particle_snapshot_factory(d=2.34)
++    sim = simulation_factory(snap)
++    nve = md.methods.ConstantVolume(hoomd.filter.All())
++    fire = md.minimize.FIRE(
++        dt=0.01,
++        force_tol=1e-1,
++        angmom_tol=1e-1,
++        energy_tol=1e-5,
++        methods=[nve],
++    )
++    sim.operations.integrator = fire
++
++    sim.run(0)
++
++    assert fire.dt == pytest.approx(0.01)
++    assert fire.current_dt == pytest.approx(0.001)
++
++    fire.dt = 0.02
++    assert fire.dt == pytest.approx(0.02)
++    assert fire.current_dt == pytest.approx(0.001)
++
++    fire.reset()
++    assert fire.current_dt == pytest.approx(0.002)
++
++
+ def test_run_minimization(lattice_snapshot_factory, simulation_factory):
+     """Run a short minimization simulation."""
+     snap = lattice_snapshot_factory(a=1.5, n=8)
+@@ -188,6 +217,7 @@ def test_logging():
+         ("md", "minimize", "fire"),
+         {
+             "converged": {"category": LoggerCategories.scalar, "default": False},
++            "current_dt": {"category": LoggerCategories.scalar, "default": False},
+             "energy": {"category": LoggerCategories.scalar, "default": True},
+         },
+     )
+-- 
+2.43.0
+
