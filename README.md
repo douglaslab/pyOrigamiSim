@@ -13,7 +13,7 @@ UC3B (University of California three-bead) represents each double-stranded base 
 | `geometric` | `origamisim.py -i design.json -o out --mode geometric` | Training-free CPU-only mode (`gUC3B`: 3D MDS + SE(3) / Euler–Bernoulli / surface-of-revolution + 10k C99 CPU FIRE; no neural weights required). |
 | `physics` | `origamisim.py -i design.json -o out --mode physics` | Runs the full HOOMD-blue rigid-body compaction, staged FIRE, and 2M-step Langevin MD protocol directly (recommended for thermal RMSF sampling, long-range global twist equilibration, or high-precision cryo-EM refinement). |
 
-- **Manuscript & Zenodo archive (source data, curated plate, trajectories):** https://doi.org/10.5281/zenodo.24761498
+- **Manuscript & Zenodo archive (source data, curated plate, trajectories):** https://doi.org/10.5281/zenodo.25210035
 - **Troubleshooting & protocol adaptations:** [docs/troubleshooting.md](docs/troubleshooting.md)
 - **Running comparator simulators (oxDNA2, mrDNA, SNUPI, DeepSNUPI):** [docs/running_comparators.md](docs/running_comparators.md)
 
@@ -90,7 +90,7 @@ pytest tests/
 
 If you use `pyOrigamiSim`, please cite:
 
-- Aksel, T., Fong, N., Damasceno, P. & Douglas, S. M. *Rapid prediction of DNA origami structure by staged energy minimization* (2026). Zenodo archive: https://doi.org/10.5281/zenodo.24761498
+- Aksel, T., Fong, N., Damasceno, P. & Douglas, S. M. *Rapid prediction of DNA origami structure by staged energy minimization* (2026). Zenodo archive: https://doi.org/10.5281/zenodo.25210035
 - Douglas, S. M. et al. Rapid prototyping of 3D DNA-origami shapes with caDNAno. *Nucleic Acids Res.* **37**, 5001–5006 (2009).
 
 ## License
