@@ -589,18 +589,25 @@ def predict_one(s0_path: Path, lattice: str, out_dir: Path, mode: str, rb_flag: 
     }
 
 
+def _torch_load_ckpt(path: Path, map_location):
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location=map_location)
+
+
 def load_models(mode: str, agy_ckpt: Path, cld_ckpt: Path, agy_ckpt2: Path | None = None):
     dev = c_rb.DEV
-    # GPU warmup
+    # GPU/CPU autograd warmup
     x = torch.eye(3, dtype=c_rb.DT, device=dev)[None].requires_grad_(True)
     torch.matrix_exp(x).sum().backward()
     models = {"agy": None, "agy2": None, "cld": None, "routed": None, "routed_cfg": None, "dev": dev}
     if mode in ("auto", "neural"):
-        ck_a = torch.load(agy_ckpt, map_location=dev)
+        ck_a = _torch_load_ckpt(agy_ckpt, map_location=dev)
         d_node = ck_a.get("d_node", 64); d_pair = ck_a.get("d_pair", 48); n_layers = ck_a.get("n_layers", 4)
         agy_m = agy_v2.RBPoserV2(d_node=d_node, d_pair=d_pair, n_layers=n_layers).to(dev)
         agy_m.load_state_dict(ck_a["model"]); agy_m.eval()
-        ck_c = torch.load(cld_ckpt, map_location=dev)
+        ck_c = _torch_load_ckpt(cld_ckpt, map_location=dev)
         cld_m = c_nn.RBFlowNet(hid=ck_c["hid"]).to(dev)
         cld_m.load_state_dict(ck_c["state"]); cld_m.eval()
         rd_m, rd_vocab, rd_payload = load_checkpoint(ROUTED_CKPT, device=dev)
@@ -608,7 +615,7 @@ def load_models(mode: str, agy_ckpt: Path, cld_ckpt: Path, agy_ckpt2: Path | Non
         axis_strides = tuple(int(v) for v in rd_payload.get("axis_strides", (2, 4, 8, 16)))
         agy_m2 = None
         if agy_ckpt2 is not None and agy_ckpt2.exists():
-            ck2 = torch.load(agy_ckpt2, map_location=dev)
+            ck2 = _torch_load_ckpt(agy_ckpt2, map_location=dev)
             agy_m2 = agy_v2.RBPoserV2(d_node=ck2.get("d_node", 96), d_pair=ck2.get("d_pair", 64), n_layers=ck2.get("n_layers", 5)).to(dev)
             agy_m2.load_state_dict(ck2["model"]); agy_m2.eval()
             print(f"Loaded Ensemble RBPoser-Phys: {agy_ckpt2.name} ({ck2.get('n_params', 0):,}p)", flush=True)

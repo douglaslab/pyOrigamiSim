@@ -16,7 +16,10 @@ def warmup(track):
     torch.matrix_exp(x).sum().backward()
     if track == 'neural':
         import nnpose
-        ck = torch.load(NN_CKPT, map_location=DEV)
+        try:
+            ck = torch.load(NN_CKPT, map_location=DEV, weights_only=False)
+        except TypeError:
+            ck = torch.load(NN_CKPT, map_location=DEV)
         m = nnpose.RBFlowNet(hid=ck['hid']).to(DEV); m.load_state_dict(ck['state']); m.eval(); NN['model'] = m
         # warm the CUDA kernels with a dummy graph
         rng = np.random.default_rng(0); g = nnpose.synth_graph(rng)
@@ -42,12 +45,16 @@ def neural_pose(P, steps=48, S=1):
     g = nnpose.graph_from_problem(P); gb = nnpose.batch_graphs([g] * S, DEV)
     t0_, R0_ = random_starts(P, S)
     t = t0_.reshape(-1, 3).float(); R = R0_.reshape(-1, 3, 3).float()
-    torch.cuda.synchronize(); t0 = time.time()
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t0 = time.time()
     with torch.no_grad():
         E0, _ = nnpose.energy(gb, t, R)
         t, R, _ = NN['model'](gb, t, R, steps=steps)
         E1, _ = nnpose.energy(gb, t, R)
-    torch.cuda.synchronize(); ms = (time.time() - t0) * 1e3
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    ms = (time.time() - t0) * 1e3
     U, _, Vh = torch.linalg.svd(R.double()); R = U @ Vh
     return t.double().reshape(S, P.K, 3), R.reshape(S, P.K, 3, 3), ms, E0.cpu().numpy(), E1.cpu().numpy()
 

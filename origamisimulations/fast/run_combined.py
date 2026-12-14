@@ -129,7 +129,8 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
         nx, px, dsp = agy_v2.build_graph_tensors(rec, device=dev)
         with torch.no_grad():
             D = agy_model(nx, px, dsp).cpu().numpy().astype(np.float64)
-        torch.cuda.synchronize()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         agy_ms = (time.perf_counter() - t_nn) * 1000.0
     else:
         D = compute_D_sp(rec)
@@ -205,7 +206,8 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
         nx2, px2, dsp2 = agy_v2.build_graph_tensors(rec, device=dev)
         with torch.no_grad():
             D2 = agy_model2(nx2, px2, dsp2).cpu().numpy().astype(np.float64)
-        torch.cuda.synchronize()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
         agy_ms += (time.perf_counter() - t_nn2) * 1000.0
         D2 = 0.5 * (D2 + D2.T); np.fill_diagonal(D2, 0.0)
         B2 = -0.5 * (J @ (D2 * D2) @ J)
@@ -263,13 +265,15 @@ def dual_neural_pose(P, S: int, agy_model, cld_model, steps: int = 48, agy_model
     gb = c_nn.batch_graphs([g] * S, dev)
     t = t0_.reshape(-1, 3).float()
     R = R0_.reshape(-1, 3, 3).float()
-    torch.cuda.synchronize()
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
     t_cl = time.perf_counter()
     with torch.no_grad():
         E0, _ = c_nn.energy(gb, t, R)
         t, R, _ = cld_model(gb, t, R, steps=steps)
         E1, _ = c_nn.energy(gb, t, R)
-    torch.cuda.synchronize()
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
     cld_ms = (time.perf_counter() - t_cl) * 1000.0
     U, _, Vh = torch.linalg.svd(R.double())
     R = U @ Vh

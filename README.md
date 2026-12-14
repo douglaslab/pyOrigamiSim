@@ -21,7 +21,7 @@ UC3B (University of California three-bead) represents each double-stranded base 
 
 ### Option 1: Google Colab (no local installation)
 
-Open [colab/pyOrigamiSim_Colab.ipynb](colab/pyOrigamiSim_Colab.ipynb) in Google Colab on a GPU runtime (`T4`, `L4`, or `A100`). The notebook downloads the prebuilt Linux x86_64 release bundle into `/opt`, runs `origamisim.py` on a built-in example or an uploaded caDNAno `.json`, checks bond and box quality, renders the predicted 3D structure interactively, and downloads the output archive.
+Open [colab/pyOrigamiSim_Colab.ipynb](colab/pyOrigamiSim_Colab.ipynb) in Google Colab (GPU runtime `T4`, `L4`, or `A100` recommended for `--mode physics` or QC escalation; CPU runtime also runs fast `--mode auto`, `neural`, and `geometric` predictions in seconds). The notebook downloads the prebuilt Linux x86_64 release bundle into `/opt`, runs `origamisim.py` on a built-in example or an uploaded caDNAno `.json`, checks bond and box quality, renders the predicted 3D structure interactively, and downloads the output archive.
 
 ### Option 2: Prebuilt Linux x86_64 bundle (NVIDIA GPU workstation or cluster)
 
@@ -54,7 +54,8 @@ No extra force-field flags or environment variables are needed. The calibrated p
 Running `origamisim.py -i <design.json> -o <out_dir>` writes:
 
 - `5_pdb/*_UC3B_final.pdb` — final coarse-grained structure (atom `C` = helix-axis base bead, atom `P` = phosphate bead; chain `D` = dsDNA, chain `S` = ssDNA)
-- `4_gsd/*_phase_1.gsd`, `*_phase_2.gsd` — staged FIRE and Langevin trajectories (viewable in OVITO >= 3.15 or VMD with `gsd-vmd`)
+- `4_gsd/*_fast_final.gsd` and `6_analysis/fast_summary.json` — final structure and regime/QC summary when `--mode auto`, `neural`, or `geometric` completes in fast mode
+- `4_gsd/*_phase_1.gsd`, `*_phase_2.gsd` — staged FIRE and Langevin trajectories when running `--mode physics` or after `--mode auto` QC escalation (viewable in OVITO >= 3.15 or VMD with `gsd-vmd`)
 - `2_logs/run_status.json`, `2_logs/nlist_provenance.json` — completion status, stage routing, and neighbor-list telemetry
 
 
@@ -66,13 +67,14 @@ The published executable builds HOOMD-blue **7.2.2** from source with three smal
 
 ```bash
 docker build -t pyorigamisim:h722 .
+# Default unified --mode auto (fast CPU nUC3B + C99 FIRE, auto-escalates to GPU MD if needed)
 docker run --rm --gpus all -v "$PWD":/work pyorigamisim:h722 \
     python /opt/origamisim/origamisim.py \
     -i /opt/origamisim/examples/kube_s9_16hb.json \
     -o /work/out_16hb
 ```
 
-To restrict GPU architectures for a faster local compile, pass `--build-arg CUDA_ARCH_LIST="89;90"`.
+Omit `--gpus all` to run CPU-only fast predictions (`--mode auto`, `--mode neural`, or `--mode geometric`). To restrict GPU architectures for a faster local compile, pass `--build-arg CUDA_ARCH_LIST="89;90"`.
 
 ### Apptainer (HPC / Slurm)
 

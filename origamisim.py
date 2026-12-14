@@ -408,6 +408,8 @@ def main():
                              "physics if QC detects any bond defect or fast dependencies are absent. "
                              "'neural' forces fast nUC3B; 'geometric' forces training-free CPU gUC3B; "
                              "'physics' runs the full HOOMD-blue RB + 2M-step Langevin protocol directly.")
+    parser.add_argument("--auto", action='store_const', const='auto', dest='mode',
+                        help="Alias for --mode auto (default)")
     parser.add_argument("--fast-rb", dest='fast_rb', choices=['auto', 'on', 'off'], default='auto',
                         help="Fast-mode multi-domain routing override (default: auto)")
     parser.add_argument("--fire-threads", dest='fire_threads', type=int, default=8,
@@ -1101,6 +1103,10 @@ def main():
                  'cg_converge_min_steps':    args.cg_converge_min_steps,
                  'cg_converge_z_threshold':  args.cg_converge_z_threshold,
                  'cg_converge_energy_z_threshold': args.cg_converge_energy_z_threshold,
+                 'mode':         args.mode,
+                 'fast_rb':      args.fast_rb,
+                 'fire_threads': args.fire_threads,
+                 'weights_dir':  args.weights_dir,
                  }
 
     parsed_args_dict = dict(args_dict)
@@ -1669,6 +1675,115 @@ def main():
     if will_skip_rb:
         misctools.time_event(f'RB HOOMD build: auto-skipped (n_rigid_bodies={len(new_origami.rigid_bodies)}, rb={args_dict["rb"]})')
 
+    # The fast RB-skip path used to bypass the only --nosimulation check and
+    # proceed into a real CG run. Keep the established non-skip setup behavior,
+    # but make the option authoritative on this path too.
+    if will_skip_rb and args_dict['nosimulation']:
+        sys.exit('No simulation run will be performed!')
+
+    # Unified fast-first execution path (--mode auto|neural|geometric).
+    # Runs BEFORE RB GPU context initialization so CPU-only containers and Colab
+    # runtimes can complete fast predictions without a GPU. In --mode auto
+    # (default), any QC failure or missing optional ML dependency escalates
+    # cleanly to the full HOOMD-blue RB + 2M-step Langevin protocol below.
+    _run_fast_first = (
+        args_dict.get('mode', 'auto') in ('auto', 'neural', 'geometric')
+        and not args_dict.get('restart')
+        and not args_dict.get('restartcg')
+        and not args_dict.get('nosimulation')
+        and args_dict.get('cg') != 'skip'
+        and not args_dict.get('cg_init_coords')
+        and not args_dict.get('rb_init_poses')
+    )
+    if _run_fast_first:
+        _fast_mode = args_dict['mode']
+        _s0_gsd = os.path.join(d['3_snapshots'], f'{root}_S0_init.gsd')
+        _fast_dir = os.path.join(new_origami.output_directory, 'fast_stage')
+        _orig_nuc_coords = [
+            (n, n.position.copy() if hasattr(n.position, 'copy') else list(n.position))
+            for n in getattr(new_origami, 'nucleotides', [])
+        ]
+        _fast_res = None
+        _fast_err = None
+        try:
+            _prepare_uc3b_topology(new_origami, args_dict)
+            _s0_sim = new_origami.UC3B_simulation
+            _s0_sim.origami = new_origami
+            _s0_sim.set_dihedral_form(args_dict['cgdihedralform'])
+            _s0_sim.set_xo_dihedral_form(args_dict['cg_xo_dihedral_form'])
+            _s0_sim.initialize_relax_md(args_dict['gpu'], True, args_dict['verbose'], message_output)
+            _s0_sim.determine_box_dimensions()
+            _s0_sim.make_snapshot()
+            _s0_sim.initialize_particles()
+            _s0_sim.expand_simulation(1.0)
+            _s0_sim.center_particles()
+            _s0_sim.create_harmonic_bonds()
+            _s0_sim.create_harmonic_angles()
+            _s0_sim.create_harmonic_dihedrals()
+            _s0_sim.make_init_gsd(_s0_gsd)
+            misctools.time_event('Unified fast-mode S0 GSD generated')
+
+            from origamisimulations.fast import run_fast_single
+            _lat = str(
+                args_dict.get('release_lattice')
+                or getattr(new_origami, 'grid_type', None)
+                or args_dict.get('lattice')
+                or 'honeycomb'
+            ).lower()
+            if 'sq' in _lat:
+                _lat = 'square'
+            else:
+                _lat = 'honeycomb'
+            _fast_res = run_fast_single(
+                s0_gsd=_s0_gsd,
+                out_dir=_fast_dir,
+                lattice=_lat,
+                mode=_fast_mode,
+                rb_flag=args_dict.get('fast_rb', 'auto'),
+                weights_dir=args_dict.get('weights_dir'),
+                fire_threads=args_dict.get('fire_threads', 8),
+            )
+        except Exception as _exc:
+            _fast_err = _exc
+            if _fast_mode != 'auto':
+                raise
+
+        if _fast_res is not None and (_fast_res.get('qc_pass') or _fast_mode in ('neural', 'geometric')):
+            import json as _json, shutil as _shutil
+            _fast_final_gsd = os.path.join(d['4_gsd'], f'{root}_fast_final.gsd')
+            _shutil.copy2(_fast_res['s3_gsd'], _fast_final_gsd)
+            try:
+                new_origami.update_from_UC3B_simulation(_fast_final_gsd)
+                new_origami.update_UC3B_PDB_particles()
+                new_origami.export_UC3B_PDB(UC3B_final_pdb)
+            except Exception as _pdb_err:
+                print(f'[UC3B fast] Warning: PDB export skipped ({_pdb_err})')
+            _summary_path = os.path.join(d['6_analysis'], 'fast_summary.json')
+            os.makedirs(d['6_analysis'], exist_ok=True)
+            with open(_summary_path, 'w') as _sf:
+                _json.dump(_fast_res, _sf, indent=2)
+            print(
+                f"[UC3B fast] mode={_fast_mode} regime={_fast_res['regime']} "
+                f"qc_pass={_fast_res['qc_pass']} crushed={_fast_res['s3_crushed']} "
+                f"stretched={_fast_res['s3_stretched']} pose={_fast_res['pose_sec']}s "
+                f"fire={_fast_res['fire_sec']}s total={_fast_res['total_sec']}s -> {_fast_final_gsd}"
+            )
+            requested_status['unified_mode'] = _fast_mode
+            requested_status['fast_regime'] = _fast_res['regime']
+            requested_status['fast_qc_pass'] = _fast_res['qc_pass']
+            write_run_status(
+                args_dict['output'], 'completed', f"fast_{_fast_res['regime']}",
+                actual_timestep=10000, requested=requested_status)
+            misctools.time_event('script end (unified fast mode)')
+            return
+        else:
+            _reason = str(_fast_err) if _fast_err is not None else (
+                f"crushed={_fast_res.get('s3_crushed')} stretched={_fast_res.get('s3_stretched')}"
+            )
+            print(f'[UC3B auto] Fast mode did not pass QC ({_reason}); escalating to full HOOMD-blue physics protocol.')
+            for _n, _p in _orig_nuc_coords:
+                _n.position = _p.copy() if hasattr(_p, 'copy') else list(_p)
+
     # Initialize RB simulation (lightweight setup — needed even in fast path
     # for HOOMD context init and map2origami state)
     RB_simulation         = new_origami.RB_simulation
@@ -1704,107 +1819,6 @@ def main():
 
     # Read simulation parameters
     RB_simulation.read_sim_parameters(rb_sim_parameters)
-
-    # The fast RB-skip path used to bypass the only --nosimulation check and
-    # proceed into a real CG run. Keep the established non-skip setup behavior,
-    # but make the option authoritative on this path too.
-    if will_skip_rb and args_dict['nosimulation']:
-        sys.exit('No simulation run will be performed!')
-
-    # Unified fast-first execution path (--mode auto|neural|geometric).
-    # Runs auto-detected 4-regime posing + 10k-step C99 CPU FIRE + physical QC gate.
-    # In --mode auto (default), any QC failure or missing optional ML dependency
-    # escalates cleanly to the full HOOMD-blue RB + 2M-step Langevin protocol below.
-    _run_fast_first = (
-        args_dict.get('mode', 'auto') in ('auto', 'neural', 'geometric')
-        and not args_dict.get('restart')
-        and not args_dict.get('restartcg')
-        and not args_dict.get('nosimulation')
-        and args_dict.get('cg') != 'skip'
-        and not args_dict.get('cg_init_coords')
-        and not args_dict.get('rb_init_poses')
-    )
-    if _run_fast_first:
-        _fast_mode = args_dict['mode']
-        _s0_gsd = os.path.join(new_origami.snapshots_directory,
-                               f'{new_origami.output_name}_S0_init.gsd')
-        _fast_dir = os.path.join(new_origami.output_directory, 'fast_stage')
-        _orig_nuc_coords = [
-            (n, n.position.copy() if hasattr(n.position, 'copy') else list(n.position))
-            for n in getattr(new_origami, 'nucleotides', [])
-        ]
-        _fast_res = None
-        _fast_err = None
-        try:
-            _prepare_uc3b_topology(new_origami, args_dict)
-            _s0_sim = new_origami.UC3B_simulation
-            _s0_sim.origami = new_origami
-            _s0_sim.set_dihedral_form(args_dict['cgdihedralform'])
-            _s0_sim.set_xo_dihedral_form(args_dict['cg_xo_dihedral_form'])
-            _s0_sim.initialize_relax_md(args_dict['gpu'], True, args_dict['verbose'], message_output)
-            _s0_sim.determine_box_dimensions()
-            _s0_sim.make_snapshot()
-            _s0_sim.initialize_particles()
-            _s0_sim.expand_simulation(1.0)
-            _s0_sim.make_init_gsd(_s0_gsd)
-            misctools.time_event('Unified fast-mode S0 GSD generated')
-
-            from origamisimulations.fast import run_fast_single
-            _lat = str(getattr(new_origami, 'lattice_type', None) or args_dict.get('lattice') or 'honeycomb').lower()
-            if 'sq' in _lat:
-                _lat = 'square'
-            else:
-                _lat = 'honeycomb'
-            _fast_res = run_fast_single(
-                s0_gsd=_s0_gsd,
-                out_dir=_fast_dir,
-                lattice=_lat,
-                mode=_fast_mode,
-                rb_flag=args_dict.get('fast_rb', 'auto'),
-                weights_dir=args_dict.get('weights_dir'),
-                fire_threads=args_dict.get('fire_threads', 8),
-            )
-        except Exception as _exc:
-            _fast_err = _exc
-            if _fast_mode != 'auto':
-                raise
-
-        if _fast_res is not None and (_fast_res.get('qc_pass') or _fast_mode in ('neural', 'geometric')):
-            import json as _json, shutil as _shutil
-            _fast_final_gsd = os.path.join(new_origami.gsd_directory,
-                                           f'{new_origami.output_name}_fast_final.gsd')
-            _shutil.copy2(_fast_res['s3_gsd'], _fast_final_gsd)
-            try:
-                new_origami.update_from_UC3B_simulation(_fast_final_gsd)
-                new_origami.update_UC3B_PDB_particles()
-                new_origami.export_UC3B_PDB(UC3B_final_pdb)
-            except Exception as _pdb_err:
-                print(f'[UC3B fast] Warning: PDB export skipped ({_pdb_err})')
-            _summary_path = os.path.join(new_origami.analysis_directory, 'fast_summary.json')
-            os.makedirs(new_origami.analysis_directory, exist_ok=True)
-            with open(_summary_path, 'w') as _sf:
-                _json.dump(_fast_res, _sf, indent=2)
-            print(
-                f"[UC3B fast] mode={_fast_mode} regime={_fast_res['regime']} "
-                f"qc_pass={_fast_res['qc_pass']} crushed={_fast_res['s3_crushed']} "
-                f"stretched={_fast_res['s3_stretched']} pose={_fast_res['pose_sec']}s "
-                f"fire={_fast_res['fire_sec']}s total={_fast_res['total_sec']}s -> {_fast_final_gsd}"
-            )
-            requested_status['unified_mode'] = _fast_mode
-            requested_status['fast_regime'] = _fast_res['regime']
-            requested_status['fast_qc_pass'] = _fast_res['qc_pass']
-            write_run_status(
-                args_dict['output'], 'completed', f"fast_{_fast_res['regime']}",
-                actual_timestep=10000, requested=requested_status)
-            misctools.time_event('script end (unified fast mode)')
-            return
-        else:
-            _reason = str(_fast_err) if _fast_err is not None else (
-                f"crushed={_fast_res.get('s3_crushed')} stretched={_fast_res.get('s3_stretched')}"
-            )
-            print(f'[UC3B auto] Fast mode did not pass QC ({_reason}); escalating to full HOOMD-blue physics protocol.')
-            for _n, _p in _orig_nuc_coords:
-                _n.position = _p.copy() if hasattr(_p, 'copy') else list(_p)
 
     # RB simulation part: skipped entirely in fast path
     if not will_skip_rb:

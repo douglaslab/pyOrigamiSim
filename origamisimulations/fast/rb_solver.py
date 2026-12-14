@@ -301,7 +301,8 @@ def solve_rb_poses_gpu(
         score = 4.0 * mean_exc_sq + 8.0 * clash_pen + 0.5 * (max_exc ** 2)
         best_i = int(torch.argmin(score).item())
 
-    torch.cuda.synchronize()
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
     return {
         "R": R_fin[best_i].cpu().numpy().astype(np.float64),
         "t": t_param[best_i].detach().cpu().numpy().astype(np.float64),

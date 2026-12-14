@@ -37,7 +37,9 @@ RUN python -m pip install --no-cache-dir --upgrade \
         pip==26.1.2 setuptools==83.0.0 wheel==0.47.0 \
     && python -m pip install --no-cache-dir \
         pybind11==3.0.3 ninja==1.13.0 pytest==9.1.1 gemmi==0.7.5 \
-    && python -m pip install --no-cache-dir -r /opt/origamisim/requirements.txt
+    && python -m pip install --no-cache-dir -r /opt/origamisim/requirements.txt \
+    && python -m pip install --no-cache-dir \
+        --index-url https://download.pytorch.org/whl/cpu torch==2.9.1+cpu
 
 # Install pinned cadnano 2.5 parser
 RUN git clone https://github.com/douglaslab/cadnano2.5.git /opt/cadnano-src \
@@ -79,9 +81,12 @@ RUN git clone --branch "${HOOMD_TAG}" --depth 1 --recurse-submodules --shallow-s
     && cmake --install /opt/hoomd-build \
     && rm -rf /opt/hoomd-build /opt/hoomd-src /opt/hoomd-patches
 
-# Copy pyOrigamiSim application and compile liborigami C99 extension
+# Copy pyOrigamiSim application and compile C99 extensions (liborigami + uc3b_fire)
 COPY . /opt/origamisim
-RUN make -C /opt/origamisim/liborigami --jobs "${BUILD_JOBS}" clean all
+RUN make -C /opt/origamisim/liborigami --jobs "${BUILD_JOBS}" clean all \
+    && gcc -O3 -ffast-math -pthread \
+        /opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire.c \
+        -o /opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire -lm
 
 FROM nvidia/cuda:11.8.0-runtime-ubuntu22.04
 

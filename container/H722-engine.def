@@ -48,6 +48,8 @@ Stage: builder
     python -m pip install --no-cache-dir \
         pybind11==3.0.3 ninja==1.13.0 pytest==9.1.1 gemmi==0.7.5
     python -m pip install --no-cache-dir -r /opt/origamisim/requirements.txt
+    python -m pip install --no-cache-dir \
+        --index-url https://download.pytorch.org/whl/cpu torch==2.9.1+cpu
     python -m pip install --no-cache-dir --no-deps /opt/cadnano-src
 
     cmake \
@@ -78,6 +80,9 @@ Stage: builder
     rm -rf /opt/hoomd-build /opt/hoomd-src /opt/cadnano-src
 
     make -C /opt/origamisim/liborigami --jobs "{{ BUILD_JOBS }}" clean all
+    gcc -O3 -ffast-math -pthread \
+        /opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire.c \
+        -o /opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire -lm
 
 Bootstrap: docker
 From: nvidia/cuda:11.8.0-runtime-ubuntu22.04
@@ -116,9 +121,16 @@ Stage: final
     export PYTHONNOUSERSITE=1
     export QT_QPA_PLATFORM=offscreen
     python -c '
-import hoomd, gsd
+import os, hoomd, gsd, torch
+from pathlib import Path
+from origamisimulations.fast import resolve_weights_dir, nuc3b
 assert hoomd.version.version == "7.2.2", hoomd.version.version
 assert hoomd.version.gpu_enabled
-print("Verified HOOMD-blue", hoomd.version.version, "gsd", gsd.__version__)
+wdir = resolve_weights_dir()
+for ckpt in ("uc3b_surrogate_best.pt", "rb_poser_v2.pt", "rbflownet.pt"):
+    assert (wdir / ckpt).is_file(), f"Missing weight: {wdir / ckpt}"
+fire_bin = Path("/opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire")
+assert fire_bin.is_file() and os.access(str(fire_bin), os.X_OK), f"Missing executable: {fire_bin}"
+print("Verified HOOMD-blue", hoomd.version.version, "gsd", gsd.version.version, "torch", torch.__version__, "uc3b_fire OK")
 '
     pytest -q /opt/origamisim/tests/test_release_defaults.py /opt/origamisim/tests/test_minor_groove_convention.py

@@ -32,6 +32,12 @@ PyQt6_sip==13.10.2
 # falls back to the OVITO path in scripts/snapshot_renderer.py and warns
 # loudly if neither is importable.
 #
+# Unified fast-mode predictor (--mode auto / neural, nUC3B) uses CPU-only
+# PyTorch, installed from the PyTorch CPU wheel index in Dockerfile and
+# container/H722-engine.def to avoid pulling CUDA 12 libraries alongside the
+# CUDA 11.8 HOOMD-blue 7.2.2 build:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1+cpu
+#
 # OVITO is NOT installed. It is redistributable (MIT wheel, LGPL-2.1 FFmpeg),
 # but it is ABI-bound to PySide6 -- ovito/qt_compat.py imports shiboken6
 # unconditionally, so the PyQt6 above cannot substitute and a --no-deps
