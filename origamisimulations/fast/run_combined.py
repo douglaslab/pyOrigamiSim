@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Unified Combined UC3B Rigid-Body Domain Poser (Antigravity Global 3D Spectral/Distogram
-Symmetry-Breaking + Claude Segmentation, Analytic Ring-Rolling, RBFlowNet, Adaptive Chunking,
+"""Unified UC3B Rigid-Body Domain Poser (Global 3D Spectral/Distogram
+Symmetry-Breaking + Segmentation, Analytic Ring-Rolling, RBFlowNet, Adaptive Chunking,
 and L-BFGS Polish) -> Frozen 10k C99 CPU FIRE.
 
 Tracks:
-  - gUC3B (geometric): Classical 3D MDS (D_sp) + Kabsch global starts + Claude GPU solve/ring-roll/chunking
-  - nUC3B (neural):    Dual-Neural (Antigravity RBPoserV2 D_hat global starts -> Claude RBFlowNet
+  - gUC3B (geometric): Classical 3D MDS (D_sp) + Kabsch global starts + SE(3) solve/ring-roll/chunking
+  - nUC3B (neural):    Dual-Neural (RBPoser D_hat global starts -> RBFlowNet
                        48-step SE(3) flow -> L-BFGS + clash-guarded polish + ring-roll/chunking)
 """
 import argparse, concurrent.futures, copy, csv, json, math, subprocess, sys, time
@@ -23,18 +23,18 @@ import topo as c_topo
 import rbpose as c_rb
 import pipeline as c_pipe
 import nnpose as c_nn
-import train_rb_poser_v2 as agy_v2
+import rb_poser as rb_poser_mod
 from rb_solver import extract_helix_runs
 
 MANIFEST = Path("")
 FIRE_BIN = _FAST_DIR / "c99_fire" / "uc3b_fire"
-AGY_CKPT = _FAST_DIR / "weights" / "rb_poser_v2.pt"
+AGY_CKPT = _FAST_DIR / "weights" / "rb_poser.pt"
 CLD_CKPT = _FAST_DIR / "weights" / "rbflownet.pt"
 
 
 def build_rec_from_problem(P) -> dict:
-    """Convert Claude's Problem(T, body) into the SE(3)-invariant body-anchor-linker dict
-    used by Antigravity's 3D MDS and RBPoserV2 distogram transformer."""
+    """Convert Problem(T, body) into the SE(3)-invariant body-anchor-linker dict
+    used by 3D MDS and the RBPoser distogram transformer."""
     K = P.K
     pos = P.T.pos
     body = P.body
@@ -114,7 +114,7 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
       Start 3:    Planar 2D MDS + Kabsch (ideal for flat multi-domain tiles: Hexagon, HexagonTC48, HexMesh4HB)
       Start 4-5:  Jittered 3D MDS + Kabsch (25%, 55%)
       Start 6:    3D spherical expansion + Kabsch (UC3B sphere-compaction analog)
-      Starts 7+:  Claude S0 centroids + progressive random rotations
+      Starts 7+:  S0 centroids + progressive random rotations
     Returns (t, R, agy_nn_ms)."""
     K = P.K
     dev, dt = c_rb.DEV, c_rb.DT
@@ -126,7 +126,7 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
     agy_ms = 0.0
     if mode == "neural" and agy_model is not None and len(rec["links"]) > 0:
         t_nn = time.perf_counter()
-        nx, px, dsp = agy_v2.build_graph_tensors(rec, device=dev)
+        nx, px, dsp = rb_poser_mod.build_graph_tensors(rec, device=dev)
         with torch.no_grad():
             D = agy_model(nx, px, dsp).cpu().numpy().astype(np.float64)
         if torch.cuda.is_available():
@@ -189,7 +189,7 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
                 Rs[b] = (c * np.eye(3) + s * Kx + (1 - c) * np.outer(ax, ax)) @ Rs[b]
         return Rs
 
-    # Start 0..6: S0 + 6 Antigravity global MDS starts (shifted to X_s0_mean for consistent center)
+    # Start 0..6: S0 + 6 global MDS starts (shifted to X_s0_mean for consistent center)
     t_list, R_list = [], []
     # 0: exact S0
     t_list.append(X_s0.copy()); R_list.append(np.broadcast_to(np.eye(3), (K, 3, 3)).copy())
@@ -203,7 +203,7 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
     t_list.append(X2 + X_s0_mean); R_list.append(orient_kabsch(X2, 0.0))
     if mode == "neural" and agy_model2 is not None and len(rec["links"]) > 0:
         t_nn2 = time.perf_counter()
-        nx2, px2, dsp2 = agy_v2.build_graph_tensors(rec, device=dev)
+        nx2, px2, dsp2 = rb_poser_mod.build_graph_tensors(rec, device=dev)
         with torch.no_grad():
             D2 = agy_model2(nx2, px2, dsp2).cpu().numpy().astype(np.float64)
         if torch.cuda.is_available():
@@ -256,9 +256,9 @@ def hybrid_starts(P, S: int = 12, mode: str = "geometric", agy_model=None, seed:
 
 def dual_neural_pose(P, S: int, agy_model, cld_model, steps: int = 48, agy_model2=None):
     """Dual-Neural Posing:
-      1. Antigravity RBPoserV2 predicts global 3D Euclidean body distogram -> 3D MDS + Kabsch global starts
-      2. Claude RBFlowNet unrolls 48 SE(3)-equivariant learned Gauss-Newton steps across all S starts
-      3. Claude L-BFGS polish (150 iters) + clash-guarded short steric Adam polish if high steric energy!"""
+      1. RBPoser predicts global 3D Euclidean body distogram -> 3D MDS + Kabsch global starts
+      2. RBFlowNet unrolls 48 SE(3)-equivariant learned Gauss-Newton steps across all S starts
+      3. L-BFGS polish (150 iters) + clash-guarded short steric Adam polish if high steric energy!"""
     dev = c_rb.DEV
     t0_, R0_, agy_ms = hybrid_starts(P, S=S, mode="neural", agy_model=agy_model, agy_model2=agy_model2)
     g = c_nn.graph_from_problem(P)
@@ -287,8 +287,8 @@ def dual_neural_pose(P, S: int, agy_model, cld_model, steps: int = 48, agy_model
 
 
 def pose_combined(row, out_path: Path, track: str, agy_model=None, cld_model=None, agy_model2=None):
-    """Unified Antigravity + Claude pose_design (exact same segmentation, ring-rolling, adaptive
-    chunking & skinning as Claude, upgraded with Antigravity global 3D MDS / RBPoserV2 starts!)."""
+    """Unified multi-domain pose_design combining segmentation, ring-rolling, adaptive
+    chunking, skinning, and global 3D MDS / RBPoser starts."""
     o = dict(c_pipe.OPT)
     T = c_topo.Topo(row["s0_gsd"])
     body_orig = T.components()
@@ -315,7 +315,7 @@ def pose_combined(row, out_path: Path, track: str, agy_model=None, cld_model=Non
     t, R = t[b:b+1].contiguous(), R[b:b+1].contiguous()
     Erig = float(E[b])
 
-    # Flagged bodies for adaptive 5.5 nm chunking & ring-rolling (identical to Claude!)
+    # Flagged bodies for adaptive 5.5 nm chunking & ring-rolling (standard multi-domain flags)
     bi, bj, res = c_rb.link_residuals(P, t, R)
     flagged = c_pipe.intra_far_flag(T, body_orig, o["intra_flag"], o["intra_min"], body)
     big = P.nb >= o["tiny"]
@@ -451,12 +451,12 @@ def main():
     agy_model, cld_model = None, None
     if args.track == "neural":
         ck_a = torch.load(AGY_CKPT, map_location=c_rb.DEV)
-        agy_model = agy_v2.RBPoserV2(d_node=64, d_pair=48, n_layers=4).to(c_rb.DEV)
+        agy_model = rb_poser_mod.RBPoser(d_node=64, d_pair=48, n_layers=4).to(c_rb.DEV)
         agy_model.load_state_dict(ck_a["model"]); agy_model.eval()
         ck_c = torch.load(CLD_CKPT, map_location=c_rb.DEV)
         cld_model = c_nn.RBFlowNet(hid=ck_c["hid"]).to(c_rb.DEV)
         cld_model.load_state_dict(ck_c["state"]); cld_model.eval()
-        print(f"Loaded Dual-Neural models: RBPoserV2 ({ck_a['n_params']:,}p) + RBFlowNet (hid={ck_c['hid']})", flush=True)
+        print(f"Loaded Dual-Neural models: RBPoser ({ck_a['n_params']:,}p) + RBFlowNet (hid={ck_c['hid']})", flush=True)
 
     rows = list(csv.DictReader(MANIFEST.open(), delimiter="\t"))
     if args.only:

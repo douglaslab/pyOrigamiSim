@@ -338,7 +338,7 @@ class PairwiseDistogramBlock(nn.Module):
         return h, z
 
 
-class RBPoserV2(nn.Module):
+class RBPoser(nn.Module):
     """Predicts multiplicative contraction factor s_ij in (0.15, 1.5) applied to D_sp -> D_hat_ij."""
     def __init__(self, d_node: int = 64, d_pair: int = 48, n_layers: int = 4):
         super().__init__()
@@ -366,7 +366,7 @@ class RBPoserV2(nn.Module):
 
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"=== Generating 1,600 synthetic reverse-folded 3D assemblies & training RBPoserV2 on {device} ===", flush=True)
+    print(f"=== Generating 1,600 synthetic reverse-folded 3D assemblies & training RBPoser on {device} ===", flush=True)
     t0 = time.perf_counter()
     rng = np.random.default_rng(20261212)
     N_TRAIN, N_VAL = 1400, 200
@@ -380,9 +380,9 @@ def main():
 
     train_set = dataset[:N_TRAIN]
     val_set = dataset[N_TRAIN:]
-    model = RBPoserV2(d_node=64, d_pair=48, n_layers=4).to(device)
+    model = RBPoser(d_node=64, d_pair=48, n_layers=4).to(device)
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"RBPoserV2 parameters: {n_params:,}", flush=True)
+    print(f"RBPoser parameters: {n_params:,}", flush=True)
 
     # Measure baseline D_sp relative distance error on val_set
     def eval_loader(sub):
@@ -398,7 +398,7 @@ def main():
         return float(np.mean(sp_errs)), float(np.mean(nn_errs))
 
     sp_v, nn_v = eval_loader(val_set)
-    print(f"Epoch  0 (init): Val rel dist err — Classical D_sp = {sp_v*100:.2f}%, RBPoserV2 = {nn_v*100:.2f}%", flush=True)
+    print(f"Epoch  0 (init): Val rel dist err — Classical D_sp = {sp_v*100:.2f}%, RBPoser = {nn_v*100:.2f}%", flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=1.5e-3, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=25)
@@ -430,11 +430,11 @@ def main():
         sched.step()
         if ep in (1, 3, 5, 10, 15, 20, 25):
             sp_v, nn_v = eval_loader(val_set)
-            print(f"Epoch {ep:2d}: train_loss={tr_loss/N_TRAIN:.4f} | Val rel err: D_sp={sp_v*100:.2f}% -> RBPoserV2={nn_v*100:.2f}% ({time.perf_counter()-t_tr:.1f}s)", flush=True)
+            print(f"Epoch {ep:2d}: train_loss={tr_loss/N_TRAIN:.4f} | Val rel err: D_sp={sp_v*100:.2f}% -> RBPoser={nn_v*100:.2f}% ({time.perf_counter()-t_tr:.1f}s)", flush=True)
             if nn_v < best_val:
                 best_val = nn_v
-                torch.save({"model": model.state_dict(), "val_rel_err": nn_v, "n_params": n_params}, OUT / "rb_poser_v2.pt")
-    print(f"DONE training RBPoserV2 in {time.perf_counter()-t_tr:.1f}s! Best val rel dist err = {best_val*100:.2f}% (vs D_sp {sp_v*100:.2f}%)", flush=True)
+                torch.save({"model": model.state_dict(), "val_rel_err": nn_v, "n_params": n_params}, OUT / "rb_poser.pt")
+    print(f"DONE training RBPoser in {time.perf_counter()-t_tr:.1f}s! Best val rel dist err = {best_val*100:.2f}% (vs D_sp {sp_v*100:.2f}%)", flush=True)
 
 
 if __name__ == "__main__":

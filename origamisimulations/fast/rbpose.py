@@ -1,4 +1,4 @@
-"""Rigid-body domain poser for UC3B s0 blueprints (original implementation, Claude bake-off entry).
+"""Rigid-body domain poser for UC3B s0 blueprints (analytic + learned SE(3) rigid-body posing).
 
 Bodies are rigid groups of dsDNA beads. The poser minimises the *inter-body* part of the UC3B
 energy (harmonic bonds + harmonic angles, constants recovered by black-box probing of the frozen

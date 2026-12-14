@@ -39,7 +39,7 @@ def run_fast_single(
 
     wdir = resolve_weights_dir(weights_dir)
     nuc3b.ROUTED_CKPT = wdir / "uc3b_surrogate_best.pt"
-    agy_ckpt = wdir / "rb_poser_v2.pt"
+    agy_ckpt = wdir / "rb_poser.pt"
     cld_ckpt = wdir / "rbflownet.pt"
 
     # Verify required weights exist when neural mode is requested

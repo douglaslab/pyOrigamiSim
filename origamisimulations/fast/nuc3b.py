@@ -42,7 +42,7 @@ import topo as c_topo
 import rbpose as c_rb
 import pipeline as c_pipe
 import nnpose as c_nn
-import train_rb_poser_v2 as agy_v2
+import rb_poser as rb_poser_mod
 from rb_solver import extract_helix_runs
 from model_sandbox.langevin_surrogate.checkpoint import load_checkpoint
 from model_sandbox.minimizer_surrogate.data import GraphExample, _encode_graph, unwrap_positions
@@ -51,7 +51,7 @@ _WEIGHTS_DIR = Path(os.environ.get("UC3B_WEIGHTS_DIR", str(_FAST_DIR / "weights"
 FIRE_SRC = _FAST_DIR / "c99_fire" / "uc3b_fire.c"
 FIRE_BIN = _FAST_DIR / "c99_fire" / "uc3b_fire"
 ROUTED_CKPT = _WEIGHTS_DIR / "uc3b_surrogate_best.pt"
-DEFAULT_AGY_CKPT = _WEIGHTS_DIR / "rb_poser_v2.pt"
+DEFAULT_AGY_CKPT = _WEIGHTS_DIR / "rb_poser.pt"
 DEFAULT_CLD_CKPT = _WEIGHTS_DIR / "rbflownet.pt"
 
 
@@ -605,7 +605,7 @@ def load_models(mode: str, agy_ckpt: Path, cld_ckpt: Path, agy_ckpt2: Path | Non
     if mode in ("auto", "neural"):
         ck_a = _torch_load_ckpt(agy_ckpt, map_location=dev)
         d_node = ck_a.get("d_node", 64); d_pair = ck_a.get("d_pair", 48); n_layers = ck_a.get("n_layers", 4)
-        agy_m = agy_v2.RBPoserV2(d_node=d_node, d_pair=d_pair, n_layers=n_layers).to(dev)
+        agy_m = rb_poser_mod.RBPoser(d_node=d_node, d_pair=d_pair, n_layers=n_layers).to(dev)
         agy_m.load_state_dict(ck_a["model"]); agy_m.eval()
         ck_c = _torch_load_ckpt(cld_ckpt, map_location=dev)
         cld_m = c_nn.RBFlowNet(hid=ck_c["hid"]).to(dev)
@@ -616,7 +616,7 @@ def load_models(mode: str, agy_ckpt: Path, cld_ckpt: Path, agy_ckpt2: Path | Non
         agy_m2 = None
         if agy_ckpt2 is not None and agy_ckpt2.exists():
             ck2 = _torch_load_ckpt(agy_ckpt2, map_location=dev)
-            agy_m2 = agy_v2.RBPoserV2(d_node=ck2.get("d_node", 96), d_pair=ck2.get("d_pair", 64), n_layers=ck2.get("n_layers", 5)).to(dev)
+            agy_m2 = rb_poser_mod.RBPoser(d_node=ck2.get("d_node", 96), d_pair=ck2.get("d_pair", 64), n_layers=ck2.get("n_layers", 5)).to(dev)
             agy_m2.load_state_dict(ck2["model"]); agy_m2.eval()
             print(f"Loaded Ensemble RBPoser-Phys: {agy_ckpt2.name} ({ck2.get('n_params', 0):,}p)", flush=True)
         models.update({"agy": agy_m, "agy2": agy_m2, "cld": cld_m, "routed": rd_m, "routed_cfg": (rd_vocab, axis_strides)})

@@ -127,7 +127,7 @@ from origamisimulations.fast import resolve_weights_dir, nuc3b
 assert hoomd.version.version == "7.2.2", hoomd.version.version
 assert hoomd.version.gpu_enabled
 wdir = resolve_weights_dir()
-for ckpt in ("uc3b_surrogate_best.pt", "rb_poser_v2.pt", "rbflownet.pt"):
+for ckpt in ("uc3b_surrogate_best.pt", "rb_poser.pt", "rbflownet.pt"):
     assert (wdir / ckpt).is_file(), f"Missing weight: {wdir / ckpt}"
 fire_bin = Path("/opt/origamisim/origamisimulations/fast/c99_fire/uc3b_fire")
 assert fire_bin.is_file() and os.access(str(fire_bin), os.X_OK), f"Missing executable: {fire_bin}"
