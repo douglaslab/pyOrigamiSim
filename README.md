@@ -1,8 +1,17 @@
 # pyOrigamiSim (UC3B)
 
-GPU-accelerated coarse-grained structure prediction for DNA origami from caDNAno JSON files, built on **HOOMD-blue 7.2.2**.
+Unified neural-accelerated and GPU physics-based coarse-grained structure prediction for DNA origami from caDNAno JSON files, built on **HOOMD-blue 7.2.2**, plain PyTorch, and a standalone multithreaded C99 FIRE minimizer (`uc3b_fire.c`).
 
-UC3B (University of California three-bead) represents each double-stranded base pair with three beads (two phosphate beads placed across the minor groove and one shared helix-axis base bead) and converts flat caDNAno layouts into folded 3D structures via automatic rigid-body compaction, staged FIRE energy minimization, and short Langevin relaxation. Most designs finish in 5–15 minutes on a single NVIDIA GPU.
+UC3B (University of California three-bead) represents each double-stranded base pair with three beads (two phosphate beads placed across the minor groove and one shared helix-axis base bead). By default (`--mode auto`), `origamisim.py` runs the unified fast predictor (`nUC3B`): it auto-detects the design's structural regime directly from the unrelaxed import blueprint (`surface_of_revolution`, `multi_rb`, `euler_bernoulli`, or `route_d`), applies neural or differential-geometry posing followed by 10,000 steps of multithreaded C99 CPU FIRE under the locked UC3B force field, and verifies a physical quality-control (QC) gate (`0` crushed bonds `< 0.15 nm`, `0` stretched bonds `> 5.0 nm`, finite coordinates). Most designs complete in seconds on CPU/GPU; any design that trips the QC gate (or runs with `--mode physics`) escalates automatically to the full HOOMD-blue rigid-body compaction, staged FIRE, and 2M-step Langevin MD protocol (median 8.7 min on one GPU).
+
+### Execution modes (`--mode`)
+
+| Mode | Command | Behavior |
+|---|---|---|
+| `auto` (default) | `origamisim.py -i design.json -o out` | Runs unified fast `nUC3B` + 10k C99 CPU FIRE + physical QC gate; automatically escalates to full HOOMD-blue physics if QC fails or optional PyTorch weights are absent. |
+| `neural` | `origamisim.py -i design.json -o out --mode neural` | Forces unified fast neural mode (`nUC3B`, 4-regime auto-routing + 10k C99 CPU FIRE). |
+| `geometric` | `origamisim.py -i design.json -o out --mode geometric` | Training-free CPU-only mode (`gUC3B`: 3D MDS + SE(3) / Euler–Bernoulli / surface-of-revolution + 10k C99 CPU FIRE; no neural weights required). |
+| `physics` | `origamisim.py -i design.json -o out --mode physics` | Runs the full HOOMD-blue rigid-body compaction, staged FIRE, and 2M-step Langevin MD protocol directly (recommended for thermal RMSF sampling, long-range global twist equilibration, or high-precision cryo-EM refinement). |
 
 - **Manuscript & Zenodo archive (source data, curated plate, trajectories):** https://doi.org/10.5281/zenodo.24761498
 - **Troubleshooting & protocol adaptations:** [docs/troubleshooting.md](docs/troubleshooting.md)
